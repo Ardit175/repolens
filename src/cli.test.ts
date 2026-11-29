@@ -894,6 +894,114 @@ describe('repolens index, search and doctor with a store', () => {
     expect(result.files.map((f) => f.path)).toEqual(['src/b.test.ts', 'src/b.ts']);
   });
 
+  it('hubs prints the files other files import, ranked', async () => {
+    const { deps } = memory();
+    write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
+    write('src/b.ts', "import { c } from './c.js';\nexport function b() { return c(); }\n");
+    write('src/c.ts', 'export function c() { return 2; }\n');
+    write('src/c.test.ts', "import { c } from './c.js';\nexport function t() { return c(); }\n");
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'hubs');
+    expect(out).toContain('Hub files (2 of 2 files with importers');
+    expect(out).toContain('  src/c.ts (typescript): 1 importer, reach 2, imports 0');
+    expect(out).toContain('  src/b.ts (typescript): 1 importer, reach 1, imports 1');
+    expect(out).toContain('test files are not counted');
+    expect(out.endsWith('\n')).toBe(true);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('hubs --json and the filters print the result as JSON', async () => {
+    const { deps } = memory();
+    write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
+    write('src/b.ts', 'export function b() { return 1; }\n');
+    write('src/b.test.ts', "import { b } from './b.js';\nexport function t() { return b(); }\n");
+    write('lib/c.py', 'def other():\n    return 1\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(
+      deps,
+      'hubs',
+      '--json',
+      '--path',
+      'src/',
+      '--language',
+      'typescript',
+      '--include-tests',
+      '--limit',
+      '1',
+    );
+    const result = JSON.parse(out) as {
+      files: { path: string; importers: number }[];
+      total: number;
+      testsCounted: boolean;
+      filtered: boolean;
+    };
+    expect(result.files).toMatchObject([{ path: 'src/b.ts', importers: 2 }]);
+    expect(result).toMatchObject({ total: 1, testsCounted: true, filtered: true });
+  });
+
+  it.each(['0', '101', '2.5', 'many'])('hubs rejects --limit %s', async (limit) => {
+    await run('hubs', '--limit', limit);
+    expect(err).toContain('error:');
+    expect(err).toMatch(/positive integer|at most 100/);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
+  it('outline prints the symbols of a directory without code', async () => {
+    const { deps } = memory();
+    write(
+      'src/a.ts',
+      'export class A {\n  run() {\n    return 1;\n  }\n}\nexport function helper() {\n  return 2;\n}\n',
+    );
+    write('lib/b.py', 'def other():\n    return 1\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'outline', './src/');
+    expect(out).toContain('Outline of src/ (1 file, 3 symbols):');
+    expect(out).toContain('  class A  lines 1-1');
+    expect(out).toContain('    method run  lines 2-4');
+    expect(out).toContain('  function helper  lines 6-8');
+    expect(out).not.toContain('return 2');
+    expect(out.endsWith('\n')).toBe(true);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('outline --json, --language and --kind print the filtered result as JSON', async () => {
+    const { deps } = memory();
+    write(
+      'src/a.ts',
+      'export class A {\n  run() {\n    return 1;\n  }\n}\nexport function f() {}\n',
+    );
+    write('lib/b.py', 'def other():\n    return 1\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'outline', '--json', '--language', 'typescript', '--kind', 'method, class');
+    const result = JSON.parse(out) as {
+      files: { path: string; symbols: { name: string }[] }[];
+      totalFiles: number;
+    };
+    expect(result.totalFiles).toBe(1);
+    expect(result.files[0]?.symbols.map((s) => s.name)).toEqual(['A', 'run']);
+  });
+
+  it('outline rejects an unknown kind and prints the empty text with exit code 0', async () => {
+    const { deps } = memory();
+    await runWith(deps, 'outline', '--kind', 'class,widget');
+    expect(err).toContain('error: Unknown kind "widget"; use function, method, class');
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+    err = '';
+    await runWith(deps, 'outline', '--kind', ',');
+    expect(err).toContain('(none given)');
+    process.exitCode = undefined;
+    out = '';
+    await runWith(deps, 'outline', 'nowhere');
+    expect(out).toBe('Nothing is indexed under nowhere.\n');
+    expect(process.exitCode).toBeUndefined();
+  });
+
   it('cycles prints the files that import each other in a ring', async () => {
     const { deps } = memory();
     write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
@@ -993,6 +1101,8 @@ describe('repolens index, search and doctor with a store', () => {
       ['tests', () => ['tests', 'a.ts']],
       ['unused', () => ['unused']],
       ['orphans', () => ['orphans']],
+      ['hubs', () => ['hubs']],
+      ['outline', () => ['outline']],
       ['cycles', () => ['cycles']],
       ['map', (d: string) => ['map', '-o', path.join(d, 'm.html')]],
       ['bench', (d: string) => ['bench', d, '--queries', path.join(d, 'q.json'), '--qdrant']],

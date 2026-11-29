@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers eleven read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers fifteen read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
 
 | Tool                | Arguments                                                                                                 | Returns                                                                                                  |
 | ------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -16,6 +16,8 @@
 | `unused_symbols`    | optional `path` prefix, `language`, `include_tests`                                                       | Functions and methods that no call and no named import refers to: likely dead code                       |
 | `import_cycles`     | optional `path` prefix                                                                                    | Groups of files that import each other in a ring, each with one shortest import loop                     |
 | `unimported_files`  | optional `path` prefix, `language`, `include_tests`                                                       | Source files that no other indexed file imports: likely dead files                                       |
+| `hub_files`         | optional `path` prefix, `language`, `include_tests`, `limit` (1-100, default 20)                          | The files most other files import, ranked by direct importers, with transitive reach                     |
+| `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                  | The symbols of a file or of every file under a directory, with kind and lines but no code                |
 | `index_status`      | none                                                                                                      | Index name, embedding provider, counts, watcher state and warnings                                       |
 
 ## file_dependencies
@@ -142,6 +144,43 @@ Only TS/JS, Python, Ruby, Go and C/C++ headers are checked, and imports resolve 
 ```
 
 The same output is available from the terminal with `repolens orphans [--path <prefix>] [--language <lang>] [--include-tests] [--json] [--index <name>]`.
+
+## hub_files
+
+Ranks indexed files by how many other files import them, as a guide to the central files: the ones worth reading first and the ones to change carefully. Each line shows the direct importers (distinct files that import it), the reach (distinct files that depend on it directly or through any chain of imports, never counting the file itself, so a cycle does not inflate it) and how many files it imports itself. Files are ordered by importers, then reach, then path, and only files with at least one importer are listed. `limit` sets how many are shown (1 to 100, default 20); the header reads "N of TOTAL" when the list is cut.
+
+`path` (a directory prefix such as `src/`) and `language` (such as `typescript`) limit which files are reported; counting always covers the whole index, so a file under the prefix that is imported from outside it still counts those importers. Test files are not counted and not listed unless `include_tests` is true: an import from a test does not make a file central. A result with no importers is normal text, not an error.
+
+Imports resolve by path only, so files used through packages, C# namespaces or Swift modules have lower counts than they should.
+
+```text
+Hub files (3 of 3 files with importers, ranked by direct importers):
+  src/util.ts (typescript): 4 importers, reach 6, imports 0
+  src/db.ts (typescript): 2 importers, reach 5, imports 1
+  src/config.ts (typescript): 1 importer, reach 1, imports 0
+Counted over 9 linked files. Imports resolve by path only, so files used through packages, C# namespaces or Swift modules have lower counts than they should; test files are not counted.
+```
+
+The same output is available from the terminal with `repolens hubs [--path <prefix>] [--language <lang>] [--include-tests] [--limit <n>] [--json] [--index <name>]`.
+
+## symbol_outline
+
+Lists the symbols of one indexed file, or of every indexed file under a directory, with their kind and line range but no code. It is the compact multi-file counterpart of `file_context`: read it first to see what a module holds, then fetch code with `get_symbol` or `file_context`. `path` is a file (`src/auth.ts`) or a directory (`src/auth`, `./src/`); a directory matches whole path segments, so `src` does not match `srcx/a.ts`. Without a path the whole index is outlined. `language` (such as `typescript`) keeps only files of that language and `kinds` (any of `function`, `method`, `class`, `interface`, `type`, `enum`) keeps only those symbols.
+
+Methods and members are indented under their class, interface, enum or type when it is in the same file; a member whose parent is not in the file (or was filtered out) is printed as `Parent.name`. Files with only fallback chunks, such as Markdown or JSON, are listed with `(no symbols)`. Files are ordered by path and symbols by start line; at most 200 files and 500 symbols are shown and the output says when it is cut. A path with no indexed files is an error that points to `list_files`.
+
+```text
+Outline of src/ (2 files, 4 symbols):
+src/auth.ts (typescript)
+  class AuthService  lines 1-20
+    method login  lines 5-12
+    method logout  lines 14-19
+  function hash  lines 22-30
+src/readme.md (markdown)
+  (no symbols)
+```
+
+The same output is available from the terminal with `repolens outline [path] [--language <lang>] [--kind <kinds>] [--json] [--index <name>]`, where `--kind` takes a comma-separated list such as `class,function`.
 
 ## index_status
 

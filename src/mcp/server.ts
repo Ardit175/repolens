@@ -4,7 +4,9 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { MAX_CHANGED_FILES, MAX_TESTS_DEPTH } from '../affected-tests.js';
 import { MAX_DEPS_DEPTH } from '../deps.js';
+import { MAX_HUB_LIMIT } from '../hubs.js';
 import { MAX_IMPACT_DEPTH } from '../impact.js';
+import { OUTLINE_KINDS } from '../outline.js';
 import type { Runtime } from '../runtime.js';
 import {
   affectedTests,
@@ -14,6 +16,7 @@ import {
   fileDependencies,
   findReferences,
   getSymbol,
+  hubFiles,
   importCycles,
   indexStatus,
   listFiles,
@@ -22,6 +25,7 @@ import {
   MAX_REFERENCE_LIMIT,
   MAX_SEARCH_RESULTS,
   searchCode,
+  symbolOutline,
   ToolError,
   unimportedFiles,
   unusedSymbols,
@@ -269,6 +273,63 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => unimportedFiles(runtime, input)),
+  );
+
+  server.registerTool(
+    'hub_files',
+    {
+      description:
+        'Ranks indexed files by how many other files import them directly, each with its transitive reach (files that depend on it through any chain of imports) and how many files it imports itself, at most 100. Use it as a guide to the central files: read them first to understand a codebase, and change them carefully. Test files are not counted and not listed unless include_tests is set. Import resolution is by path, so files used through packages, C# namespaces or Swift modules have lower counts than they should.',
+      inputSchema: {
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only report files under this directory, e.g. "src/"; counting stays global'),
+        language: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only report this language, e.g. "typescript"'),
+        include_tests: z
+          .boolean()
+          .optional()
+          .describe('Count imports from test files and report test files, default false'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_HUB_LIMIT)
+          .optional()
+          .describe(`How many files to report, 1-${MAX_HUB_LIMIT}, default 20`),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => hubFiles(runtime, input)),
+  );
+
+  server.registerTool(
+    'symbol_outline',
+    {
+      description:
+        'Lists the symbols (functions, methods, classes, interfaces, types, enums) of one file or of every indexed file under a directory, with kind and line range but no code, at most 200 files and 500 symbols. Methods are shown under their class. Use it for a cheap overview of a module before reading code with get_symbol or file_context.',
+      inputSchema: {
+        path: z
+          .string()
+          .optional()
+          .describe(
+            'A file or directory, e.g. "src/auth" or "src/auth.ts"; default the whole index',
+          ),
+        language: z.string().min(1).optional().describe('Only this language, e.g. "typescript"'),
+        kinds: z
+          .array(z.enum(OUTLINE_KINDS))
+          .min(1)
+          .optional()
+          .describe('Only these kinds of symbol, e.g. ["class", "function"]'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => symbolOutline(runtime, input)),
   );
 
   server.registerTool(

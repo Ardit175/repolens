@@ -27,6 +27,7 @@ import {
   MAX_DEPS_DEPTH,
   type DependencyDirection,
 } from './deps.js';
+import type { SymbolKind } from './chunker/types.js';
 import { createEmbeddingProvider, type EmbeddingProvider } from './embeddings/index.js';
 import { formatImportCycles, getImportCycles } from './cycles.js';
 import { formatDoctor, runDoctor } from './doctor.js';
@@ -54,6 +55,13 @@ import { createRuntime, type Runtime } from './runtime.js';
 import { formatIndexStatus, getIndexStatus, type WatchState } from './status.js';
 import { InMemoryVectorStore } from './store/index.js';
 import { formatHits, searchIndex, type SearchMode } from './search.js';
+import {
+  formatSymbolOutline,
+  getSymbolOutline,
+  OUTLINE_KINDS,
+  type SymbolOutlineInput,
+} from './outline.js';
+import { formatHubFiles, getHubFiles, MAX_HUB_LIMIT } from './hubs.js';
 import { formatUnimportedFiles, getUnimportedFiles } from './orphans.js';
 import { formatUnusedSymbols, getUnusedSymbols } from './unused.js';
 import { loadIgnoreFilter, walkFiles } from './walker.js';
@@ -133,6 +141,14 @@ function parseDepsDepth(value: string): number {
     throw new InvalidArgumentError(`must be at most ${MAX_DEPS_DEPTH}.`);
   }
   return depth;
+}
+
+function parseHubLimit(value: string): number {
+  const limit = parsePositiveInt(value);
+  if (limit > MAX_HUB_LIMIT) {
+    throw new InvalidArgumentError(`must be at most ${MAX_HUB_LIMIT}.`);
+  }
+  return limit;
 }
 
 function parseImpactDepth(value: string): number {
@@ -311,6 +327,22 @@ async function indexAndWatch(session: WatchSession, deps: Deps): Promise<void> {
   process.once('SIGINT', () => {
     void watcher.close().finally(() => deps.exit(0));
   });
+}
+
+/** Splits `class,function` into kinds and rejects names that are not symbol kinds. */
+function parseOutlineKinds(value: string): SymbolKind[] {
+  const names = value
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name !== '');
+  const known: readonly string[] = OUTLINE_KINDS;
+  const unknown = names.filter((name) => !known.includes(name));
+  if (names.length === 0 || unknown.length > 0) {
+    throw new Error(
+      `Unknown kind ${unknown.length > 0 ? `"${unknown.join('", "')}"` : '(none given)'}; use ${OUTLINE_KINDS.join(', ')}.`,
+    );
+  }
+  return names as SymbolKind[];
 }
 
 function fail(io: Io, error: unknown): void {
@@ -766,6 +798,73 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         });
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatUnimportedFiles(result)) + '\n',
+        );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('hubs')
+      .description('Rank files by how many other files import them, with their transitive reach')
+      .option('--path <prefix>', 'only report files under this directory prefix, e.g. src/')
+      .option('--language <lang>', 'only report this language, e.g. typescript')
+      .option('--include-tests', 'count imports from test files and report test files')
+      .option('--limit <n>', `how many files to report, 1-${MAX_HUB_LIMIT}`, parseHubLimit)
+      .option('--json', 'print the hub files as JSON'),
+  ).action(
+    async (options: {
+      path?: string;
+      language?: string;
+      includeTests?: boolean;
+      limit?: number;
+      json?: boolean;
+      index?: string;
+    }) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const result = await getHubFiles(store, graph, {
+          ...(options.path === undefined ? {} : { pathPrefix: options.path }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(options.includeTests === true ? { includeTests: true } : {}),
+          ...(options.limit === undefined ? {} : { limit: options.limit }),
+        });
+        io.out((options.json ? JSON.stringify(result, null, 2) : formatHubFiles(result)) + '\n');
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('outline')
+      .description('List the symbols of a file or of every indexed file under a directory')
+      .argument(
+        '[path]',
+        'file or directory, e.g. src/auth or src/auth.ts; default the whole index',
+      )
+      .option('--language <lang>', 'only this language, e.g. typescript')
+      .option('--kind <kinds>', `only these kinds, comma separated: ${OUTLINE_KINDS.join(', ')}`)
+      .option('--json', 'print the outline as JSON'),
+  ).action(
+    async (
+      target: string | undefined,
+      options: { language?: string; kind?: string; json?: boolean; index?: string },
+    ) => {
+      try {
+        const kinds = options.kind === undefined ? undefined : parseOutlineKinds(options.kind);
+        const { store } = deps.createRuntime(options.index);
+        const input: SymbolOutlineInput = {
+          ...(target === undefined ? {} : { path: target }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(kinds === undefined ? {} : { kinds }),
+        };
+        const result = await getSymbolOutline(store, input);
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatSymbolOutline(result)) + '\n',
         );
       } catch (error) {
         fail(io, error);

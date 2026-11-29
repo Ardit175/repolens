@@ -1,5 +1,5 @@
 import { formatAffectedTests, getAffectedTests } from '../affected-tests.js';
-import type { Chunk } from '../chunker/types.js';
+import type { Chunk, SymbolKind } from '../chunker/types.js';
 import { formatImportCycles, getImportCycles } from '../cycles.js';
 import {
   formatFileDependencies,
@@ -12,6 +12,8 @@ import { formatChangeImpact, getChangeImpact, UnknownSymbolError } from '../impa
 import type { Runtime } from '../runtime.js';
 import { describeMatch, searchIndex, type SearchMode } from '../search.js';
 import { formatIndexStatus, getIndexStatus } from '../status.js';
+import { formatSymbolOutline, getSymbolOutline } from '../outline.js';
+import { formatHubFiles, getHubFiles } from '../hubs.js';
 import { formatUnimportedFiles, getUnimportedFiles } from '../orphans.js';
 import { formatUnusedSymbols, getUnusedSymbols } from '../unused.js';
 
@@ -423,4 +425,46 @@ export async function unimportedFiles(
     ...(input.include_tests === undefined ? {} : { includeTests: input.include_tests }),
   });
   return formatUnimportedFiles(result);
+}
+
+export interface SymbolOutlineToolInput {
+  path?: string | undefined;
+  language?: string | undefined;
+  kinds?: SymbolKind[] | undefined;
+}
+
+/** The symbols of one file or of every file under a directory, without their code. */
+export async function symbolOutline(
+  runtime: Runtime,
+  input: SymbolOutlineToolInput,
+): Promise<string> {
+  const outline = await getSymbolOutline(runtime.store, {
+    ...(input.path === undefined ? {} : { path: input.path }),
+    ...(input.language === undefined ? {} : { language: input.language }),
+    ...(input.kinds === undefined ? {} : { kinds: input.kinds }),
+  });
+  if (outline.files.length === 0) {
+    throw new ToolError(
+      `Nothing is indexed${outline.path === '' ? '' : ` under ${outline.path}`}${input.language === undefined ? '' : ` for language ${input.language}`}. Use list_files to see indexed paths.`,
+    );
+  }
+  return formatSymbolOutline(outline);
+}
+
+export interface HubFilesToolInput {
+  path?: string | undefined;
+  language?: string | undefined;
+  include_tests?: boolean | undefined;
+  limit?: number | undefined;
+}
+
+/** The files most other files import, ranked by direct importers with their transitive reach. */
+export async function hubFiles(runtime: Runtime, input: HubFilesToolInput): Promise<string> {
+  const result = await getHubFiles(runtime.store, runtime.graph, {
+    ...(input.path === undefined ? {} : { pathPrefix: input.path }),
+    ...(input.language === undefined ? {} : { language: input.language }),
+    ...(input.include_tests === undefined ? {} : { includeTests: input.include_tests }),
+    ...(input.limit === undefined ? {} : { limit: input.limit }),
+  });
+  return formatHubFiles(result);
 }
