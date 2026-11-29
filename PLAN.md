@@ -115,3 +115,4 @@ Answer:
 ### M12 Overview
 - [x] Symbol outline: the `symbol_outline` MCP tool and `repolens outline [path] [--language] [--kind] [--json]` list the symbols of one file or of every indexed file under a directory (kind and line range, no code), with members nested under their class, at most 200 files and 500 symbols
 - [x] Hub files: the `hub_files` MCP tool and `repolens hubs [--path] [--language] [--include-tests] [--limit] [--json]` rank indexed files by how many other files import them directly, with their transitive reach and their own import count, as a guide to central files. Test files are left out of the counting unless asked for
+- [ ] Review fix: `listIndexes` fails with a 404 when a collection is dropped between listing and reading it (seen once as a flaky `indexes.integration.test.ts` run when parallel tests share one Qdrant); a vanished collection should be skipped
