@@ -16,6 +16,7 @@
 | `unused_symbols`    | optional `path` prefix, `language`, `include_tests`                                                       | Functions and methods that no call and no named import refers to: likely dead code                       |
 | `import_cycles`     | optional `path` prefix                                                                                    | Groups of files that import each other in a ring, each with one shortest import loop                     |
 | `unimported_files`  | optional `path` prefix, `language`, `include_tests`                                                       | Source files that no other indexed file imports: likely dead files                                       |
+| `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                  | The symbols of a file or of every file under a directory, with kind and lines but no code                |
 | `index_status`      | none                                                                                                      | Index name, embedding provider, counts, watcher state and warnings                                       |
 
 ## file_dependencies
@@ -142,6 +143,25 @@ Only TS/JS, Python, Ruby, Go and C/C++ headers are checked, and imports resolve 
 ```
 
 The same output is available from the terminal with `repolens orphans [--path <prefix>] [--language <lang>] [--include-tests] [--json] [--index <name>]`.
+
+## symbol_outline
+
+Lists the symbols of one indexed file, or of every indexed file under a directory, with their kind and line range but no code. It is the compact multi-file counterpart of `file_context`: read it first to see what a module holds, then fetch code with `get_symbol` or `file_context`. `path` is a file (`src/auth.ts`) or a directory (`src/auth`, `./src/`); a directory matches whole path segments, so `src` does not match `srcx/a.ts`. Without a path the whole index is outlined. `language` (such as `typescript`) keeps only files of that language and `kinds` (any of `function`, `method`, `class`, `interface`, `type`, `enum`) keeps only those symbols.
+
+Methods and members are indented under their class, interface, enum or type when it is in the same file; a member whose parent is not in the file (or was filtered out) is printed as `Parent.name`. Files with only fallback chunks, such as Markdown or JSON, are listed with `(no symbols)`. Files are ordered by path and symbols by start line; at most 200 files and 500 symbols are shown and the output says when it is cut. A path with no indexed files is an error that points to `list_files`.
+
+```text
+Outline of src/ (2 files, 4 symbols):
+src/auth.ts (typescript)
+  class AuthService  lines 1-20
+    method login  lines 5-12
+    method logout  lines 14-19
+  function hash  lines 22-30
+src/readme.md (markdown)
+  (no symbols)
+```
+
+The same output is available from the terminal with `repolens outline [path] [--language <lang>] [--kind <kinds>] [--json] [--index <name>]`, where `--kind` takes a comma-separated list such as `class,function`.
 
 ## index_status
 
