@@ -16,6 +16,7 @@ import {
   listFiles,
   MAX_GRAPH_LEVEL_NODES,
   searchCode,
+  symbolOutline,
   ToolError,
   unimportedFiles,
   unusedSymbols,
@@ -416,5 +417,33 @@ describe('unimportedFiles', () => {
     const text = await unimportedFiles(await seededRuntime(), { path: 'nowhere/' });
     expect(text).toContain('Unimported files (0) of 0');
     expect(text).toContain('(none)');
+  });
+});
+
+describe('symbolOutline', () => {
+  it('outlines a directory without code', async () => {
+    const text = await symbolOutline(runtime, { path: 'src/' });
+    expect(text).toContain('Outline of src/ (2 files, 4 symbols):');
+    expect(text).toContain('src/auth.ts (typescript)');
+    expect(text).toContain('    method logout  lines 5-7');
+    expect(text).not.toContain('console.log');
+  });
+
+  it('outlines one file and applies the language and kind filters', async () => {
+    expect(await symbolOutline(runtime, { path: 'src/db.ts' })).toContain(
+      'Outline of src/db.ts (1 file, 1 symbol):',
+    );
+    const text = await symbolOutline(runtime, { language: 'typescript', kinds: ['method'] });
+    expect(text).toContain('method AuthService.login');
+    expect(text).not.toContain('class AuthService');
+    expect(text).not.toContain('seed_database');
+  });
+
+  it('raises a ToolError that points to list_files when nothing matches', async () => {
+    await expect(symbolOutline(runtime, { path: 'nowhere' })).rejects.toThrow(ToolError);
+    await expect(symbolOutline(runtime, { path: 'nowhere' })).rejects.toThrow(
+      'Nothing is indexed under nowhere. Use list_files',
+    );
+    await expect(symbolOutline(runtime, { language: 'rust' })).rejects.toThrow('for language rust');
   });
 });

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { MAX_CHANGED_FILES, MAX_TESTS_DEPTH } from '../affected-tests.js';
 import { MAX_DEPS_DEPTH } from '../deps.js';
 import { MAX_IMPACT_DEPTH } from '../impact.js';
+import { OUTLINE_KINDS } from '../outline.js';
 import type { Runtime } from '../runtime.js';
 import {
   affectedTests,
@@ -22,6 +23,7 @@ import {
   MAX_REFERENCE_LIMIT,
   MAX_SEARCH_RESULTS,
   searchCode,
+  symbolOutline,
   ToolError,
   unimportedFiles,
   unusedSymbols,
@@ -269,6 +271,30 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => unimportedFiles(runtime, input)),
+  );
+
+  server.registerTool(
+    'symbol_outline',
+    {
+      description:
+        'Lists the symbols (functions, methods, classes, interfaces, types, enums) of one file or of every indexed file under a directory, with kind and line range but no code, at most 200 files and 500 symbols. Methods are shown under their class. Use it for a cheap overview of a module before reading code with get_symbol or file_context.',
+      inputSchema: {
+        path: z
+          .string()
+          .optional()
+          .describe(
+            'A file or directory, e.g. "src/auth" or "src/auth.ts"; default the whole index',
+          ),
+        language: z.string().min(1).optional().describe('Only this language, e.g. "typescript"'),
+        kinds: z
+          .array(z.enum(OUTLINE_KINDS))
+          .min(1)
+          .optional()
+          .describe('Only these kinds of symbol, e.g. ["class", "function"]'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => symbolOutline(runtime, input)),
   );
 
   server.registerTool(

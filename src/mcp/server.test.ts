@@ -28,7 +28,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the thirteen tools with schemas', async () => {
+  it('identifies itself and advertises the fourteen tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -43,6 +43,7 @@ describe('repolens MCP server', () => {
       'index_status',
       'list_files',
       'search_code',
+      'symbol_outline',
       'unimported_files',
       'unused_symbols',
     ]);
@@ -185,6 +186,24 @@ describe('repolens MCP server', () => {
     expect(filtered.text).toContain('Unimported files (0) of 0');
     expect((await call('unimported_files', { path: '' })).isError).toBe(true);
     expect((await call('unimported_files', { include_tests: 'yes' })).isError).toBe(true);
+  });
+
+  it('symbol_outline lists symbols without code and validates its input', async () => {
+    const found = await call('symbol_outline', { path: 'src' });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('Outline of src/ (2 files, 4 symbols):');
+    expect(found.text).toContain('  class AuthService  lines 1-1');
+    expect(found.text).toContain('    method login  lines 2-4');
+    expect(found.text).not.toContain('password.length');
+    const filtered = await call('symbol_outline', { language: 'python', kinds: ['function'] });
+    expect(filtered.text).toContain('function seed_database  lines 1-2');
+    const missing = await call('symbol_outline', { path: 'nowhere' });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain('list_files');
+    expect((await call('symbol_outline', { kinds: ['file'] })).isError).toBe(true);
+    expect((await call('symbol_outline', { kinds: [] })).isError).toBe(true);
+    expect((await call('symbol_outline', { path: 123 })).isError).toBe(true);
+    expect((await call('symbol_outline', { language: '' })).isError).toBe(true);
   });
 
   it('import_cycles answers normally and rejects an empty path', async () => {
