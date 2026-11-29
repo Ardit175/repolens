@@ -28,7 +28,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the fourteen tools with schemas', async () => {
+  it('identifies itself and advertises the fifteen tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -39,6 +39,7 @@ describe('repolens MCP server', () => {
       'file_dependencies',
       'find_references',
       'get_symbol',
+      'hub_files',
       'import_cycles',
       'index_status',
       'list_files',
@@ -186,6 +187,22 @@ describe('repolens MCP server', () => {
     expect(filtered.text).toContain('Unimported files (0) of 0');
     expect((await call('unimported_files', { path: '' })).isError).toBe(true);
     expect((await call('unimported_files', { include_tests: 'yes' })).isError).toBe(true);
+  });
+
+  it('hub_files ranks files by importers and validates its input', async () => {
+    const found = await call('hub_files', {});
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('  src/db.ts (typescript): 1 importer, reach 1, imports 0');
+    const limited = await call('hub_files', { path: 'scripts/', language: 'python', limit: 1 });
+    expect(limited.isError).toBe(false);
+    expect(limited.text).toContain('No indexed file that matches the filters is imported');
+    expect((await call('hub_files', { limit: 100 })).isError).toBe(false);
+    expect((await call('hub_files', { limit: 0 })).isError).toBe(true);
+    expect((await call('hub_files', { limit: 101 })).isError).toBe(true);
+    expect((await call('hub_files', { limit: 1.5 })).isError).toBe(true);
+    expect((await call('hub_files', { path: '' })).isError).toBe(true);
+    expect((await call('hub_files', { language: '' })).isError).toBe(true);
+    expect((await call('hub_files', { include_tests: 'yes' })).isError).toBe(true);
   });
 
   it('symbol_outline lists symbols without code and validates its input', async () => {

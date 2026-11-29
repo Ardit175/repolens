@@ -25,6 +25,10 @@ export interface HubFiles {
   linked: number;
   /** True when `total` is larger than `files.length`. */
   truncated: boolean;
+  /** True when imports from test files were counted. */
+  testsCounted: boolean;
+  /** True when a path prefix or a language filter was given. */
+  filtered: boolean;
 }
 
 export interface HubFilesInput {
@@ -132,6 +136,8 @@ export async function getHubFiles(
     total: hubs.length,
     linked: new Set([...importedBy.keys(), ...importsOf.keys()]).size,
     truncated: hubs.length > files.length,
+    testsCounted: input.includeTests === true,
+    filtered: input.pathPrefix !== undefined || input.language !== undefined,
   };
 }
 
@@ -140,12 +146,10 @@ function plural(count: number, noun: string): string {
 }
 
 /** Renders the hub files as text for the terminal and for MCP clients. */
-export function formatHubFiles(result: HubFiles, input: HubFilesInput = {}): string {
-  const note =
-    input.includeTests === true ? `${HUBS_NOTE}.` : `${HUBS_NOTE}; test files are not counted.`;
+export function formatHubFiles(result: HubFiles): string {
+  const note = result.testsCounted ? `${HUBS_NOTE}.` : `${HUBS_NOTE}; test files are not counted.`;
   if (result.files.length === 0) {
-    const filtered = input.pathPrefix !== undefined || input.language !== undefined;
-    const scope = filtered ? ' that matches the filters' : '';
+    const scope = result.filtered ? ' that matches the filters' : '';
     return [`No indexed file${scope} is imported by another indexed file.`, note].join('\n');
   }
   const lines = [

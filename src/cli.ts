@@ -61,6 +61,7 @@ import {
   OUTLINE_KINDS,
   type SymbolOutlineInput,
 } from './outline.js';
+import { formatHubFiles, getHubFiles, MAX_HUB_LIMIT } from './hubs.js';
 import { formatUnimportedFiles, getUnimportedFiles } from './orphans.js';
 import { formatUnusedSymbols, getUnusedSymbols } from './unused.js';
 import { loadIgnoreFilter, walkFiles } from './walker.js';
@@ -140,6 +141,14 @@ function parseDepsDepth(value: string): number {
     throw new InvalidArgumentError(`must be at most ${MAX_DEPS_DEPTH}.`);
   }
   return depth;
+}
+
+function parseHubLimit(value: string): number {
+  const limit = parsePositiveInt(value);
+  if (limit > MAX_HUB_LIMIT) {
+    throw new InvalidArgumentError(`must be at most ${MAX_HUB_LIMIT}.`);
+  }
+  return limit;
 }
 
 function parseImpactDepth(value: string): number {
@@ -790,6 +799,39 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatUnimportedFiles(result)) + '\n',
         );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('hubs')
+      .description('Rank files by how many other files import them, with their transitive reach')
+      .option('--path <prefix>', 'only report files under this directory prefix, e.g. src/')
+      .option('--language <lang>', 'only report this language, e.g. typescript')
+      .option('--include-tests', 'count imports from test files and report test files')
+      .option('--limit <n>', `how many files to report, 1-${MAX_HUB_LIMIT}`, parseHubLimit)
+      .option('--json', 'print the hub files as JSON'),
+  ).action(
+    async (options: {
+      path?: string;
+      language?: string;
+      includeTests?: boolean;
+      limit?: number;
+      json?: boolean;
+      index?: string;
+    }) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const result = await getHubFiles(store, graph, {
+          ...(options.path === undefined ? {} : { pathPrefix: options.path }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(options.includeTests === true ? { includeTests: true } : {}),
+          ...(options.limit === undefined ? {} : { limit: options.limit }),
+        });
+        io.out((options.json ? JSON.stringify(result, null, 2) : formatHubFiles(result)) + '\n');
       } catch (error) {
         fail(io, error);
       }

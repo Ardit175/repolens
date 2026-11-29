@@ -11,6 +11,7 @@ import {
   fileDependencies,
   findReferences,
   getSymbol,
+  hubFiles,
   importCycles,
   indexStatus,
   listFiles,
@@ -445,5 +446,25 @@ describe('symbolOutline', () => {
       'Nothing is indexed under nowhere. Use list_files',
     );
     await expect(symbolOutline(runtime, { language: 'rust' })).rejects.toThrow('for language rust');
+  });
+});
+
+describe('hubFiles', () => {
+  it('ranks the imported files with importers, reach and imports', async () => {
+    const text = await hubFiles(await seededRuntime(), {});
+    expect(text).toContain('Hub files (1 of 1 file with importers');
+    expect(text).toContain('  src/db.ts (typescript): 1 importer, reach 1, imports 0');
+  });
+
+  it('leaves tests out by default and counts them with include_tests', async () => {
+    const withTests = await seededRuntime({ withTests: true });
+    expect(await hubFiles(withTests, {})).not.toContain('src/auth.ts');
+    const all = await hubFiles(withTests, { include_tests: true, limit: 5 });
+    expect(all).toContain('  src/auth.ts (typescript): 1 importer, reach 1, imports 1');
+  });
+
+  it('answers normally when nothing matches the filters', async () => {
+    const text = await hubFiles(await seededRuntime(), { path: 'nowhere/', language: 'rust' });
+    expect(text).toContain('No indexed file that matches the filters is imported');
   });
 });

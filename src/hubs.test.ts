@@ -228,7 +228,7 @@ describe('formatHubFiles', () => {
 
   it('shows N of TOTAL when truncated and drops the test sentence with includeTests', async () => {
     const input = { limit: 1, includeTests: true };
-    const text = formatHubFiles(await hubs(files, imports, input), input);
+    const text = formatHubFiles(await hubs(files, imports, input));
     expect(text).toContain('Hub files (1 of 2 files with importers');
     expect(text).toContain('have lower counts than they should.');
     expect(text).not.toContain('test files are not counted');
@@ -243,8 +243,16 @@ describe('formatHubFiles', () => {
       ].join('\n'),
     );
     const input = { pathPrefix: 'src' };
-    const filtered = formatHubFiles(await hubs(['a.ts'], {}, input), input);
+    const filtered = formatHubFiles(await hubs(['a.ts'], {}, input));
     expect(filtered).toContain('No indexed file that matches the filters is imported');
+  });
+
+  it('records whether tests were counted and whether a filter was used', async () => {
+    expect(await hubs(['a.ts'])).toMatchObject({ testsCounted: false, filtered: false });
+    expect(await hubs(['a.ts'], {}, { includeTests: true, language: 'python' })).toMatchObject({
+      testsCounted: true,
+      filtered: true,
+    });
   });
 
   it('writes a singular total', async () => {
