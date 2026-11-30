@@ -99,16 +99,28 @@ async function listCollectionNames(conn: QdrantConnection): Promise<string[]> {
   return body.result.collections.map((c) => c.name);
 }
 
-/** Every index in Qdrant, sorted by name. Graph collections without a chunk collection are ignored. */
+/**
+ * Every index in Qdrant, sorted by name. Graph collections without a chunk collection are ignored,
+ * and so are collections that vanish (404) while the list is being read.
+ */
 export async function listIndexes(conn: QdrantConnection): Promise<IndexInfo[]> {
   const names = await listCollectionNames(conn);
   const indexes: IndexInfo[] = [];
   for (const name of names.filter((n) => !n.endsWith(GRAPH_SUFFIX)).sort()) {
-    const info = await send(conn, 'GET', `/collections/${encodeURIComponent(name)}`);
-    const body = (await info!.json()) as {
+    // A collection dropped after the listing answers 404: skip it instead of failing the list.
+    const info = await send(
+      conn,
+      'GET',
+      `/collections/${encodeURIComponent(name)}`,
+      undefined,
+      [404],
+    );
+    if (!info) continue;
+    const body = (await info.json()) as {
       result?: { config?: { params?: { vectors?: { size?: number } } } };
     };
-    const chunks = (await count(conn, name)) ?? 0;
+    const chunks = await count(conn, name);
+    if (chunks === undefined) continue;
     const graphFiles =
       (await count(conn, graphCollection(name), {
         must: [{ key: 'marker', match: { value: true } }],

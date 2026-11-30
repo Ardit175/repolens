@@ -21,6 +21,10 @@ interface FakeOptions {
   collections: Record<string, { size: number; count: number; graphFiles?: number }>;
   /** Extra graph-only collections (no chunk collection). */
   orphanGraphs?: string[];
+  /** Collections that are listed but answer 404 afterwards, as if dropped meanwhile. */
+  vanished?: string[];
+  /** Collections whose info read succeeds but whose count answers 404. */
+  vanishedBeforeCount?: string[];
 }
 
 /** A tiny fake Qdrant: collection list, info, count and delete. */
@@ -41,7 +45,8 @@ function fakeQdrant(options: FakeOptions): { conn: QdrantConnection; calls: Call
       ...(options.orphanGraphs ?? []),
     ];
     if (path === '/collections') {
-      return json({ result: { collections: [...graphs, ...names].map((name) => ({ name })) } });
+      const listed = [...graphs, ...names, ...(options.vanished ?? [])];
+      return json({ result: { collections: listed.map((name) => ({ name })) } });
     }
     const match = /^\/collections\/([^/]+)(\/points\/count)?$/.exec(path);
     const name = match![1]!;
@@ -50,6 +55,9 @@ function fakeQdrant(options: FakeOptions): { conn: QdrantConnection; calls: Call
     const known = isGraph ? graphs.includes(name) : names.includes(name);
     if (!known) return new Response('not found', { status: 404 });
     if (method === 'DELETE') return json({ result: true });
+    if (match![2] && options.vanishedBeforeCount?.includes(name)) {
+      return new Response('not found', { status: 404 });
+    }
     if (match![2]) {
       const info = options.collections[base]!;
       return json({ result: { count: isGraph ? info.graphFiles : info.count } });
@@ -148,6 +156,20 @@ describe('listIndexes', () => {
       filter: { must: [{ key: 'marker', match: { value: true } }] },
     });
     expect(calls.some((c) => c.url.includes('lost_graph'))).toBe(false);
+  });
+
+  it('skips collections dropped between listing and reading them', async () => {
+    const { conn } = fakeQdrant({
+      collections: {
+        web: { size: 384, count: 10, graphFiles: 3 },
+        late: { size: 4, count: 1 },
+      },
+      vanished: ['gone'],
+      vanishedBeforeCount: ['late'],
+    });
+    expect(await listIndexes(conn)).toEqual([
+      { name: 'web', chunks: 10, graphFiles: 3, dimensions: 384 },
+    ]);
   });
 
   it('returns an empty list when Qdrant has no collections', async () => {
