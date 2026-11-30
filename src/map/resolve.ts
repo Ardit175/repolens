@@ -48,6 +48,25 @@ function pythonSubmoduleFiles(modulePath: string, target: string): string[] {
   return target === '*' || target.includes('.') ? [] : pythonFiles(`${modulePath}/${target}`);
 }
 
+/**
+ * Picks the file for `from <module> import <target>` once the module itself is resolved. A plain
+ * module file (`config.py`) is the answer, since the name is an attribute of it. A package
+ * (`pkg/__init__.py`) yields its submodule `pkg/<target>.py` or `pkg/<target>/__init__.py` when
+ * that is indexed. An unresolved module (a namespace package without `__init__.py`) falls back
+ * to `findSubmodule`.
+ */
+function preferSubmodule(
+  resolved: string | undefined,
+  target: string,
+  indexed: ReadonlySet<string>,
+  findSubmodule: () => string | undefined,
+): string | undefined {
+  if (resolved === undefined) return findSubmodule();
+  if (path.posix.basename(resolved) !== '__init__.py') return resolved;
+  const packageDir = path.posix.dirname(resolved);
+  return firstIndexed(pythonSubmoduleFiles(packageDir, target), indexed) ?? resolved;
+}
+
 /** Resolves `.mod` or `..pkg.mod` against the importing file's directory. */
 function resolvePythonRelative(
   from: string,
@@ -63,24 +82,23 @@ function resolvePythonRelative(
     dir = path.posix.dirname(dir);
   }
   const modulePath = path.posix.join(dir, ...parts);
+  const normalise = (files: string[]): string[] => files.map((p) => path.posix.normalize(p));
   // `from . import util` and `from .pkg import mod` name a submodule through the imported name.
   const own = parts.length === 0 ? [`${modulePath}/__init__.py`] : pythonFiles(modulePath);
-  return firstIndexed(
-    [...pythonSubmoduleFiles(modulePath, target), ...own].map((p) => path.posix.normalize(p)),
-    indexed,
+  return preferSubmodule(firstIndexed(normalise(own), indexed), target, indexed, () =>
+    firstIndexed(normalise(pythonSubmoduleFiles(modulePath, target)), indexed),
   );
 }
 
-/** Resolves an absolute dotted module, preferring a submodule named by the imported name. */
+/** Resolves an absolute dotted module, then a submodule inside it named by the imported name. */
 function resolvePythonAbsolute(
   module: string,
   target: string,
   indexed: ReadonlySet<string>,
 ): string | undefined {
   const modulePath = module.split('.').join('/');
-  return (
-    uniqueSuffixMatch(pythonSubmoduleFiles(modulePath, target), indexed) ??
-    uniqueSuffixMatch(pythonFiles(modulePath), indexed)
+  return preferSubmodule(uniqueSuffixMatch(pythonFiles(modulePath), indexed), target, indexed, () =>
+    uniqueSuffixMatch(pythonSubmoduleFiles(modulePath, target), indexed),
   );
 }
 

@@ -112,7 +112,39 @@ describe('resolvePython', () => {
     ]);
     const onlySuffix = ['a/pkg/__init__.py', 'a/pkg/util.py', 'b/pkg/util.py'];
     expect(run(resolvePython, edge('python', 'm.py', 'pkg', 'util'), onlySuffix)).toEqual([
-      'a/pkg/__init__.py',
+      'a/pkg/util.py',
+    ]);
+  });
+
+  it('links a plain module before an unrelated submodule with the same names', () => {
+    const layout = ['config.py', 'x/config/settings.py', 'app.py'];
+    expect(run(resolvePython, edge('python', 'app.py', 'config', 'settings'), layout)).toEqual([
+      'config.py',
+    ]);
+    const relative = ['pkg/config.py', 'pkg/config/settings.py', 'pkg/app.py'];
+    expect(
+      run(resolvePython, edge('python', 'pkg/app.py', '.config', 'settings'), relative),
+    ).toEqual(['pkg/config.py']);
+  });
+
+  it('only takes a submodule from inside the resolved package directory', () => {
+    const layout = ['config/__init__.py', 'x/config/settings.py'];
+    expect(run(resolvePython, edge('python', 'm.py', 'config', 'settings'), layout)).toEqual([
+      'config/__init__.py',
+    ]);
+    const nested = [...layout, 'config/settings/__init__.py'];
+    expect(run(resolvePython, edge('python', 'm.py', 'config', 'settings'), nested)).toEqual([
+      'config/settings/__init__.py',
+    ]);
+  });
+
+  it('finds a submodule of a namespace package without __init__.py', () => {
+    const layout = ['ns/a/mod.py', 'other.py'];
+    expect(run(resolvePython, edge('python', 'm.py', 'ns.a', 'mod'), layout)).toEqual([
+      'ns/a/mod.py',
+    ]);
+    expect(run(resolvePython, edge('python', 'ns/b.py', '.a', 'mod'), layout)).toEqual([
+      'ns/a/mod.py',
     ]);
   });
 });
