@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.17.0](https://github.com/Ardit175/repolens/compare/repolens-v0.16.0...repolens-v0.17.0) (2026-11-30)
+
+
+### Features
+
+* add symbol outline and hub files tools ([99b40c8](https://github.com/Ardit175/repolens/commit/99b40c83f2ca727fbdaf39e5ce546d24df16dbbb))
+* add the hub_files MCP tool and the repolens hubs command ([23c9a81](https://github.com/Ardit175/repolens/commit/23c9a81b11e46bac845f138bbbff631e9879ec2d))
+* add the symbol_outline MCP tool and the repolens outline command ([fa4037d](https://github.com/Ardit175/repolens/commit/fa4037d552627b35f42ec4c52ae185b48f58e4a6))
+* outline the symbols of a file or directory without their code ([9d4de25](https://github.com/Ardit175/repolens/commit/9d4de254dc5db7cfc3a0d2453c6bb5c2cc02d57b))
+* rank indexed files by how many files import them ([9253392](https://github.com/Ardit175/repolens/commit/925339287badee399150e15d3c9c9417598d5f87))
+
+
+### Bug Fixes
+
+* list renamed files under their old path in tests --changed ([bf9c26e](https://github.com/Ardit175/repolens/commit/bf9c26e285d56bca9eb1c30f604194420e4b6f77))
+* read the path . as the whole index in outline, unused, orphans, hubs and cycles ([300113e](https://github.com/Ardit175/repolens/commit/300113eb454416335abb640c0aed59776f10f3e8))
+* resolve review bugs in tests --changed, Python imports, root paths and listIndexes ([1926913](https://github.com/Ardit175/repolens/commit/1926913a666cd561721b4ef410f50f289c267d71))
+* resolve the Python module before a submodule with the imported name ([e92061f](https://github.com/Ardit175/repolens/commit/e92061f7e7d8f2b73ab7de76c92a7dfda52bb505))
+* skip collections dropped while listing indexes ([4323223](https://github.com/Ardit175/repolens/commit/4323223fe26d4e59cdd1f6737ed9bdb86f732ccd))
+
 ## [0.16.0](https://github.com/Ardit175/repolens/compare/repolens-v0.15.0...repolens-v0.16.0) (2026-11-28)
 
 
