@@ -3,6 +3,7 @@ import {
   formatFileDependencies,
   getFileDependencies,
   MAX_DEPS_PER_LEVEL,
+  normalisePath,
   UnknownFileError,
   type FileDependencies,
 } from './deps.js';
@@ -54,6 +55,17 @@ const CHAIN = {
     'src/main.ts': [['./a', 3]] as Array<[string, number]>,
   },
 };
+
+describe('normalisePath', () => {
+  it('drops ./ prefixes, trims and turns backslashes into slashes', () => {
+    expect(normalisePath('  ././src\\a.ts ')).toBe('src/a.ts');
+    expect(normalisePath('.github/ci.yml')).toBe('.github/ci.yml');
+  });
+
+  it('reads the root (., ./ or .\\) as the empty path', () => {
+    for (const root of ['.', './', '.\\', ' . ', '././']) expect(normalisePath(root)).toBe('');
+  });
+});
 
 describe('getFileDependencies', () => {
   it('lists what a file imports and who imports it', async () => {

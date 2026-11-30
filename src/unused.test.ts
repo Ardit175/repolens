@@ -212,6 +212,8 @@ describe('getUnusedSymbols', () => {
     const result = await unused(layout, { pathPrefix: './src/' });
     expect(names(result)).toEqual(['orphanA']);
     expect(result.checked).toBe(2);
+    const root = await unused(layout, { pathPrefix: '.' });
+    expect(names(root)).toEqual(['orphanB', 'orphanA', 'caller']);
     expect(await unused(layout, { pathPrefix: 'nowhere/' })).toMatchObject({
       total: 0,
       checked: 0,

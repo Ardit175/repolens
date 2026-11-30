@@ -102,6 +102,19 @@ describe('getSymbolOutline', () => {
     expect(empty.path).toBe('');
   });
 
+  it('outlines every file for the root path . and ./', async () => {
+    const files = {
+      'a.ts': [{ name: 'a' }],
+      '.github/x.py': [{ name: 'x' }],
+      'lib/b.py': [{ name: 'b' }],
+    };
+    for (const root of ['.', './']) {
+      const result = await outline(files, { path: root });
+      expect(paths(result)).toEqual(['.github/x.py', 'a.ts', 'lib/b.py']);
+      expect(result.path).toBe('');
+    }
+  });
+
   it('normalises ./ prefixes and trailing slashes', async () => {
     const files = { 'src/a.ts': [{ name: 'a' }], 'lib/b.ts': [{ name: 'b' }] };
     const result = await outline(files, { path: './src/' });
