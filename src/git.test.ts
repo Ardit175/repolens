@@ -63,6 +63,14 @@ describe('changedFiles against HEAD', () => {
     expect(await changedFiles(repo)).toEqual(['b.ts']);
   });
 
+  it('lists a file moved with git mv under its old and new path', async () => {
+    write('src/old.ts', 'export const value = 1;\n');
+    write('keep.ts');
+    commitAll('init');
+    git('mv', 'src/old.ts', 'src/new.ts');
+    expect(await changedFiles(repo)).toEqual(['src/new.ts', 'src/old.ts']);
+  });
+
   it('includes deleted files', async () => {
     write('a.ts');
     write('b.ts');
@@ -109,6 +117,15 @@ describe('changedFiles against a ref', () => {
     write('base.ts', 'edited');
     write('untracked.ts');
     expect(await changedFiles(repo, 'main')).toEqual(['base.ts', 'feature.ts', 'untracked.ts']);
+  });
+
+  it('lists a file renamed in a branch commit under both paths', async () => {
+    write('lib/util.py', 'def helper():\n    return 1\n');
+    commitAll('init');
+    git('checkout', '-b', 'feature');
+    git('mv', 'lib/util.py', 'lib/helpers.py');
+    commitAll('rename');
+    expect(await changedFiles(repo, 'main')).toEqual(['lib/helpers.py', 'lib/util.py']);
   });
 
   it('throws a GitError for an unknown ref', async () => {
