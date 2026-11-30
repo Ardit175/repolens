@@ -51,11 +51,14 @@ export interface FileDependenciesInput {
   perLevelLimit?: number;
 }
 
-/** Trims, turns backslashes into `/` and drops a leading `./`. */
+/**
+ * Trims, turns backslashes into `/` and drops a leading `./`. A lone `.` (the root) becomes `''`,
+ * which callers read as the whole index.
+ */
 export function normalisePath(input: string): string {
   let result = input.trim().replaceAll('\\', '/');
   while (result.startsWith('./')) result = result.slice(2);
-  return result;
+  return result === '.' ? '' : result;
 }
 
 function suggestionsFor(requested: string, indexed: ReadonlySet<string>): string[] {

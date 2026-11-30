@@ -173,6 +173,8 @@ describe('getUnimportedFiles', () => {
     const result = await unimported(files, imports, { pathPrefix: './src' });
     expect(paths(result)).toEqual(['src/a.ts']);
     expect(result.checked).toBe(2);
+    const root = await unimported(files, imports, { pathPrefix: '.' });
+    expect(root.checked).toBe(4);
   });
 
   it('filters by language', async () => {

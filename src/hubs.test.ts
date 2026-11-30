@@ -138,6 +138,8 @@ describe('getHubFiles', () => {
       { path: 'src/b.ts', language: 'typescript', importers: 2, reach: 2, imports: 0 },
     ]);
     expect(result.total).toBe(1);
+    const root = await hubs(files, imports, { pathPrefix: '.' });
+    expect(paths(root)).toEqual(paths(await hubs(files, imports)));
   });
 
   it('filters by language', async () => {

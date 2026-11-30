@@ -137,6 +137,8 @@ describe('getImportCycles', () => {
     const result = await getImportCycles(store, graph, { pathPrefix: './src/' });
     expect(result.cycles.map((c) => c.files)).toEqual([['lib/b.ts', 'src/a.ts']]);
     expect(result).toMatchObject({ total: 1, filesInCycles: 2 });
+    const root = await getImportCycles(store, graph, { pathPrefix: '.' });
+    expect(root.total).toBe(2);
     const none = await getImportCycles(store, graph, { pathPrefix: 'nowhere/' });
     expect(none).toMatchObject({ cycles: [], total: 0 });
   });

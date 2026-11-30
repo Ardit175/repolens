@@ -48,7 +48,8 @@ async function diffBase(root: string, ref: string | undefined): Promise<string |
  * Files changed in the working tree, relative to `root` with posix separators, sorted.
  * Without `ref` the comparison is against HEAD (staged and unstaged changes). With a `ref` it is
  * against the merge base of `ref` and HEAD, so the branch's own commits are included but newer
- * commits on `ref` are not. Untracked files that are not ignored are always included.
+ * commits on `ref` are not. Untracked files that are not ignored are always included. A renamed
+ * file is listed under its old and its new path.
  */
 export async function changedFiles(root: string, ref?: string): Promise<string[]> {
   try {
@@ -57,8 +58,11 @@ export async function changedFiles(root: string, ref?: string): Promise<string[]
     throw new GitError(`${root} is not inside a git repository`);
   }
   const base = await diffBase(root, ref);
+  // --no-renames lists a moved file under both paths: the old one is what the index still holds.
   const tracked =
-    base === undefined ? '' : await git(root, ['diff', '--name-only', '--relative', '-z', base]);
+    base === undefined
+      ? ''
+      : await git(root, ['diff', '--name-only', '--no-renames', '--relative', '-z', base]);
   const untracked = await git(root, ['ls-files', '--others', '--exclude-standard', '-z']);
   const names = [...splitNul(tracked), ...splitNul(untracked)].map((name) =>
     name.replaceAll('\\', '/'),
