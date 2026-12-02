@@ -229,3 +229,10 @@ One entry per scheduled run, newest last.
 - Next: merge the release PR for M11 and M12. The M3 smoke test and the M7 items are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN); with every other milestone done, the next run should propose a new milestone in PLAN.md.
 - Design decision: the old Python resolver tried the submodule guess first and fell back to the module, which let a suffix match anywhere in the repo win over the real module next to the importer. Resolving the module first and only then looking for a submodule inside that package keeps every guess anchored to something already found, so a wrong link needs two mistakes instead of one.
 - LinkedIn: I spent today's repolens session fixing four bugs a review found, each with a test that fails before the fix.
+
+## 2026-12-02 M13 Similar code
+- Built: a new milestone, M13 Reuse, since every earlier item is done or blocked. Added `VectorStore.getVectors` (memory and Qdrant, in the shared store contract) and, on top of it, the `similar_code` MCP tool and `repolens similar <file>`. Given a file or one symbol in it, they list the code elsewhere in the index that is closest in meaning, each match with its score and the part of the file it resembles. Tested with unit tests, the MCP client, the CLI, and an integration test against a real Qdrant.
+- Next: fix the path prefix bug found during review (`search --path src` without a slash finds nothing on Qdrant), then the `duplicate_code` tool. The M3 smoke test and the M7 items are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN).
+- Design decision: the tool reuses the vectors already in the index instead of sending the code to the embedding provider again. That makes it free, fast and usable offline, and it compares exactly what search already sees. The cost was one new method on the store interface, which every store implementation now has to support and the shared contract test checks.
+- LinkedIn: repolens can now show an AI assistant existing code that does much the same thing as the function it is looking at, before it writes a new one.
+
