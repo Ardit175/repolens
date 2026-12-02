@@ -7,6 +7,7 @@ import { MAX_DEPS_DEPTH } from '../deps.js';
 import { MAX_HUB_LIMIT } from '../hubs.js';
 import { MAX_IMPACT_DEPTH } from '../impact.js';
 import { OUTLINE_KINDS } from '../outline.js';
+import { MAX_SIMILAR_LIMIT } from '../similar.js';
 import type { Runtime } from '../runtime.js';
 import {
   affectedTests,
@@ -25,6 +26,7 @@ import {
   MAX_REFERENCE_LIMIT,
   MAX_SEARCH_RESULTS,
   searchCode,
+  similarCode,
   symbolOutline,
   ToolError,
   unimportedFiles,
@@ -306,6 +308,51 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => hubFiles(runtime, input)),
+  );
+
+  server.registerTool(
+    'similar_code',
+    {
+      description:
+        'Finds code elsewhere in the index that is close in meaning to an indexed file or to one of its symbols, using the stored embeddings (no new embedding call), each match with its score and the part of your file it resembles. Use it before writing a new helper, to find existing code that already does the same thing, or to find copy-pasted and near-duplicate code. Matches in the file itself are left out unless include_same_file is set. Scores come from embeddings, so a high score means similar meaning, not a proven duplicate: read the match before reusing it.',
+      inputSchema: {
+        path: z.string().min(1).describe('Indexed file, relative to the root, e.g. "src/auth.ts"'),
+        symbol: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Compare only this symbol of the file, e.g. "AuthService.login"'),
+        scope: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only return matches under this directory, e.g. "src/"'),
+        language: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only return matches of this language, e.g. "typescript"'),
+        include_same_file: z
+          .boolean()
+          .optional()
+          .describe('Also return matches inside the file itself, default false'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_SIMILAR_LIMIT)
+          .optional()
+          .describe(`How many matches to return, 1-${MAX_SIMILAR_LIMIT}, default 10`),
+        min_score: z
+          .number()
+          .min(0)
+          .max(1)
+          .optional()
+          .describe('Lowest similarity to report, 0 to 1, default 0.8'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => similarCode(runtime, input)),
   );
 
   server.registerTool(

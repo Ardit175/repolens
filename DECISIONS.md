@@ -74,3 +74,4 @@ Answers from Ardit's setup interview (2026-10-05). Later runs follow these witho
 | `NPM_TOKEN` | publishing (GitHub Actions secret) | M7 only |
 
 Ardit adds these as environment variables in the cloud environment settings and as GitHub repo secrets. They never go in chat or in the repo.
+- **Similar code (2026-12-02):** no new dependency. `similar_code` and `repolens similar` search with the vectors already stored for the file's chunks (`VectorStore.getVectors`, a Qdrant point retrieve by id) instead of embedding the code again, so the tool costs no provider call, works offline, and compares exactly what the index holds. Each source chunk is searched on its own and a target keeps its best score with the source it came from, so the caller sees which part of their file a match resembles. The search limit includes every chunk of the source file, because same-file hits are dropped after the search and must not crowd out real matches.

@@ -14,6 +14,7 @@ import { describeMatch, searchIndex, type SearchMode } from '../search.js';
 import { formatIndexStatus, getIndexStatus } from '../status.js';
 import { formatSymbolOutline, getSymbolOutline } from '../outline.js';
 import { formatHubFiles, getHubFiles } from '../hubs.js';
+import { findSimilarCode, formatSimilarCode } from '../similar.js';
 import { formatUnimportedFiles, getUnimportedFiles } from '../orphans.js';
 import { formatUnusedSymbols, getUnusedSymbols } from '../unused.js';
 
@@ -467,4 +468,37 @@ export async function hubFiles(runtime: Runtime, input: HubFilesToolInput): Prom
     ...(input.limit === undefined ? {} : { limit: input.limit }),
   });
   return formatHubFiles(result);
+}
+
+export interface SimilarCodeToolInput {
+  path: string;
+  symbol?: string | undefined;
+  scope?: string | undefined;
+  language?: string | undefined;
+  include_same_file?: boolean | undefined;
+  limit?: number | undefined;
+  min_score?: number | undefined;
+}
+
+/** Code elsewhere in the index that is close in meaning to a file or one of its symbols. */
+export async function similarCode(runtime: Runtime, input: SimilarCodeToolInput): Promise<string> {
+  try {
+    const result = await findSimilarCode(runtime.store, {
+      path: input.path,
+      ...(input.symbol === undefined ? {} : { symbol: input.symbol }),
+      ...(input.scope === undefined ? {} : { scope: input.scope }),
+      ...(input.language === undefined ? {} : { language: input.language }),
+      ...(input.include_same_file === undefined
+        ? {}
+        : { includeSameFile: input.include_same_file }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+      ...(input.min_score === undefined ? {} : { minScore: input.min_score }),
+    });
+    return formatSimilarCode(result);
+  } catch (error) {
+    if (error instanceof UnknownFileError || error instanceof UnknownSymbolError) {
+      throw new ToolError(error.message);
+    }
+    throw error;
+  }
 }

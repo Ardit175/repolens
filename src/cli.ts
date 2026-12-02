@@ -62,6 +62,7 @@ import {
   type SymbolOutlineInput,
 } from './outline.js';
 import { formatHubFiles, getHubFiles, MAX_HUB_LIMIT } from './hubs.js';
+import { findSimilarCode, formatSimilarCode, MAX_SIMILAR_LIMIT } from './similar.js';
 import { formatUnimportedFiles, getUnimportedFiles } from './orphans.js';
 import { formatUnusedSymbols, getUnusedSymbols } from './unused.js';
 import { loadIgnoreFilter, walkFiles } from './walker.js';
@@ -149,6 +150,22 @@ function parseHubLimit(value: string): number {
     throw new InvalidArgumentError(`must be at most ${MAX_HUB_LIMIT}.`);
   }
   return limit;
+}
+
+function parseSimilarLimit(value: string): number {
+  const limit = parsePositiveInt(value);
+  if (limit > MAX_SIMILAR_LIMIT) {
+    throw new InvalidArgumentError(`must be at most ${MAX_SIMILAR_LIMIT}.`);
+  }
+  return limit;
+}
+
+function parseMinScore(value: string): number {
+  const score = Number(value);
+  if (value.trim() === '' || !Number.isFinite(score) || score < 0 || score > 1) {
+    throw new InvalidArgumentError('must be a number from 0 to 1.');
+  }
+  return score;
 }
 
 function parseImpactDepth(value: string): number {
@@ -832,6 +849,56 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
           ...(options.limit === undefined ? {} : { limit: options.limit }),
         });
         io.out((options.json ? JSON.stringify(result, null, 2) : formatHubFiles(result)) + '\n');
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('similar')
+      .description(
+        'Find code elsewhere in the index that is similar to a file or one of its symbols',
+      )
+      .argument('<file>', 'indexed path relative to the indexed root, e.g. src/auth.ts')
+      .option('--symbol <name>', 'compare only this symbol, e.g. AuthService.login')
+      .option('--scope <prefix>', 'only return matches under this directory prefix, e.g. src/')
+      .option('--language <lang>', 'only return matches of this language, e.g. typescript')
+      .option('--include-same-file', 'also return matches inside the file itself')
+      .option(
+        '--limit <n>',
+        `how many matches to return, 1-${MAX_SIMILAR_LIMIT}`,
+        parseSimilarLimit,
+      )
+      .option('--min-score <x>', 'lowest similarity to report, 0 to 1 (default 0.8)', parseMinScore)
+      .option('--json', 'print the matches as JSON'),
+  ).action(
+    async (
+      file: string,
+      options: {
+        symbol?: string;
+        scope?: string;
+        language?: string;
+        includeSameFile?: boolean;
+        limit?: number;
+        minScore?: number;
+        json?: boolean;
+        index?: string;
+      },
+    ) => {
+      try {
+        const { store } = deps.createRuntime(options.index);
+        const result = await findSimilarCode(store, {
+          path: file,
+          ...(options.symbol === undefined ? {} : { symbol: options.symbol }),
+          ...(options.scope === undefined ? {} : { scope: options.scope }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(options.includeSameFile === true ? { includeSameFile: true } : {}),
+          ...(options.limit === undefined ? {} : { limit: options.limit }),
+          ...(options.minScore === undefined ? {} : { minScore: options.minScore }),
+        });
+        io.out((options.json ? JSON.stringify(result, null, 2) : formatSimilarCode(result)) + '\n');
       } catch (error) {
         fail(io, error);
       }

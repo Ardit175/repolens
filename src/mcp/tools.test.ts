@@ -17,6 +17,7 @@ import {
   listFiles,
   MAX_GRAPH_LEVEL_NODES,
   searchCode,
+  similarCode,
   symbolOutline,
   ToolError,
   unimportedFiles,
@@ -466,5 +467,52 @@ describe('hubFiles', () => {
   it('answers normally when nothing matches the filters', async () => {
     const text = await hubFiles(await seededRuntime(), { path: 'nowhere/', language: 'rust' });
     expect(text).toContain('No indexed file that matches the filters is imported');
+  });
+});
+
+describe('similarCode', () => {
+  it('lists code that resembles a file, with the part it resembles', async () => {
+    const text = await similarCode(await seededRuntime(), { path: 'src/auth.ts', min_score: 0 });
+    expect(text).toContain('Similar to src/auth.ts: 3 chunks compared, min score 0');
+    expect(text).toMatch(/src\/db\.ts:1-3 {2}function openDatabase \(like /);
+    expect(text).toContain('not a proven duplicate');
+  });
+
+  it('narrows to a symbol and honours the filters and the limit', async () => {
+    const runtime = await seededRuntime();
+    const text = await similarCode(runtime, {
+      path: 'src/auth.ts',
+      symbol: 'AuthService.login',
+      scope: 'scripts/',
+      language: 'python',
+      include_same_file: true,
+      limit: 1,
+      min_score: 0,
+    });
+    expect(text).toContain('Similar to AuthService.login in src/auth.ts: 1 chunk compared');
+    expect(text).toContain('scripts/seed.py');
+    expect(text).not.toContain('src/db.ts');
+  });
+
+  it('answers normally when nothing reaches the min score', async () => {
+    const text = await similarCode(await seededRuntime(), { path: 'src/db.ts', min_score: 1 });
+    expect(text).toContain('Nothing else in the index reaches the min score of 1.');
+  });
+
+  it('turns an unknown file or symbol into a ToolError', async () => {
+    const runtime = await seededRuntime();
+    await expect(similarCode(runtime, { path: 'db.ts' })).rejects.toThrow(ToolError);
+    await expect(similarCode(runtime, { path: 'src/db.ts', symbol: 'nothing' })).rejects.toThrow(
+      'Symbol "nothing" is not defined in src/db.ts',
+    );
+  });
+
+  it('lets a bad number through as a plain error', async () => {
+    const runtime = await seededRuntime();
+    const error = await similarCode(runtime, { path: 'src/db.ts', limit: 0 }).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(RangeError);
+    expect(error).not.toBeInstanceOf(ToolError);
   });
 });

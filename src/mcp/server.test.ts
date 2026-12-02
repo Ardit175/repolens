@@ -28,7 +28,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the fifteen tools with schemas', async () => {
+  it('identifies itself and advertises the sixteen tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -44,6 +44,7 @@ describe('repolens MCP server', () => {
       'index_status',
       'list_files',
       'search_code',
+      'similar_code',
       'symbol_outline',
       'unimported_files',
       'unused_symbols',
@@ -187,6 +188,46 @@ describe('repolens MCP server', () => {
     expect(filtered.text).toContain('Unimported files (0) of 0');
     expect((await call('unimported_files', { path: '' })).isError).toBe(true);
     expect((await call('unimported_files', { include_tests: 'yes' })).isError).toBe(true);
+  });
+
+  it('similar_code lists resembling code and validates its input', async () => {
+    const found = await call('similar_code', { path: 'src/auth.ts', min_score: 0 });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('Similar to src/auth.ts');
+    expect(found.text).toContain('src/db.ts:1-3');
+    const one = await call('similar_code', {
+      path: 'src/auth.ts',
+      symbol: 'AuthService.login',
+      scope: 'scripts/',
+      language: 'python',
+      include_same_file: true,
+      limit: 1,
+      min_score: 0,
+    });
+    expect(one.isError).toBe(false);
+    expect(one.text).toContain('Similar to AuthService.login in src/auth.ts');
+    const missing = await call('similar_code', { path: 'db.ts' });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain('db.ts is not indexed');
+    const unknown = await call('similar_code', { path: 'src/db.ts', symbol: 'nothing' });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toContain('Symbol "nothing" is not defined in src/db.ts');
+    expect((await call('similar_code', { path: 'src/db.ts', limit: 50 })).isError).toBe(false);
+    for (const bad of [
+      {},
+      { path: '' },
+      { path: 'src/db.ts', symbol: '' },
+      { path: 'src/db.ts', scope: '' },
+      { path: 'src/db.ts', language: '' },
+      { path: 'src/db.ts', include_same_file: 'yes' },
+      { path: 'src/db.ts', limit: 0 },
+      { path: 'src/db.ts', limit: 51 },
+      { path: 'src/db.ts', limit: 1.5 },
+      { path: 'src/db.ts', min_score: -0.1 },
+      { path: 'src/db.ts', min_score: 1.1 },
+    ]) {
+      expect((await call('similar_code', bad)).isError).toBe(true);
+    }
   });
 
   it('hub_files ranks files by importers and validates its input', async () => {

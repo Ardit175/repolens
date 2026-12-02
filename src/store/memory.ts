@@ -80,6 +80,15 @@ export class InMemoryVectorStore implements VectorStore {
     return sortChunks(matches).slice(0, query.limit ?? DEFAULT_FIND_LIMIT);
   }
 
+  async getVectors(ids: string[]): Promise<Map<string, number[]>> {
+    const result = new Map<string, number[]>();
+    for (const id of ids) {
+      const item = this.items.get(id);
+      if (item) result.set(id, item.vector);
+    }
+    return result;
+  }
+
   async count(): Promise<number> {
     return this.items.size;
   }

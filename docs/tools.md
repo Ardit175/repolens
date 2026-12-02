@@ -1,24 +1,25 @@
 # MCP tools
 
-`repolens serve` registers fifteen read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers sixteen read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
 
-| Tool                | Arguments                                                                                                 | Returns                                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `search_code`       | `query`; optional `limit` (1-20, default 5), `path`, `language`, `mode`                                   | Closest chunks with location, symbol, score and a code preview                                           |
-| `get_symbol`        | `name` (`Class.method` works); optional `path`                                                            | Full code of each matching function, method, class or type                                               |
-| `list_files`        | optional `path` prefix, `limit` (default 200, max 1000)                                                   | Indexed files                                                                                            |
-| `file_context`      | `path`                                                                                                    | An outline of the file's symbols, then their code                                                        |
-| `find_references`   | `name`; optional `limit` (1-200, default 50)                                                              | Every import of and call to the name, with file, line and calling symbol                                 |
-| `call_graph`        | `name`; optional `direction` (`callers` or `callees`), `depth` (1-5, default 2)                           | An indented tree of callers or callees, with a cycle guard                                               |
-| `file_dependencies` | `path`; optional `direction` (`imports`, `importers` or `both`, default `both`), `depth` (1-5, default 1) | The files it imports and the files that import it, each with line and module; its unresolved imports     |
-| `change_impact`     | `path`; optional `symbol`, `depth` (1-5, default 1)                                                       | The files that import it and the files that call its symbols, grouped as direct, transitive or name-only |
-| `affected_tests`    | `paths` (1-50); optional `depth` (1-5, default 3)                                                         | The test files to run after changing those files, each with the reasons it was picked                    |
-| `unused_symbols`    | optional `path` prefix, `language`, `include_tests`                                                       | Functions and methods that no call and no named import refers to: likely dead code                       |
-| `import_cycles`     | optional `path` prefix                                                                                    | Groups of files that import each other in a ring, each with one shortest import loop                     |
-| `unimported_files`  | optional `path` prefix, `language`, `include_tests`                                                       | Source files that no other indexed file imports: likely dead files                                       |
-| `hub_files`         | optional `path` prefix, `language`, `include_tests`, `limit` (1-100, default 20)                          | The files most other files import, ranked by direct importers, with transitive reach                     |
-| `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                  | The symbols of a file or of every file under a directory, with kind and lines but no code                |
-| `index_status`      | none                                                                                                      | Index name, embedding provider, counts, watcher state and warnings                                       |
+| Tool                | Arguments                                                                                                                       | Returns                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `search_code`       | `query`; optional `limit` (1-20, default 5), `path`, `language`, `mode`                                                         | Closest chunks with location, symbol, score and a code preview                                           |
+| `get_symbol`        | `name` (`Class.method` works); optional `path`                                                                                  | Full code of each matching function, method, class or type                                               |
+| `list_files`        | optional `path` prefix, `limit` (default 200, max 1000)                                                                         | Indexed files                                                                                            |
+| `file_context`      | `path`                                                                                                                          | An outline of the file's symbols, then their code                                                        |
+| `find_references`   | `name`; optional `limit` (1-200, default 50)                                                                                    | Every import of and call to the name, with file, line and calling symbol                                 |
+| `call_graph`        | `name`; optional `direction` (`callers` or `callees`), `depth` (1-5, default 2)                                                 | An indented tree of callers or callees, with a cycle guard                                               |
+| `file_dependencies` | `path`; optional `direction` (`imports`, `importers` or `both`, default `both`), `depth` (1-5, default 1)                       | The files it imports and the files that import it, each with line and module; its unresolved imports     |
+| `change_impact`     | `path`; optional `symbol`, `depth` (1-5, default 1)                                                                             | The files that import it and the files that call its symbols, grouped as direct, transitive or name-only |
+| `affected_tests`    | `paths` (1-50); optional `depth` (1-5, default 3)                                                                               | The test files to run after changing those files, each with the reasons it was picked                    |
+| `unused_symbols`    | optional `path` prefix, `language`, `include_tests`                                                                             | Functions and methods that no call and no named import refers to: likely dead code                       |
+| `import_cycles`     | optional `path` prefix                                                                                                          | Groups of files that import each other in a ring, each with one shortest import loop                     |
+| `unimported_files`  | optional `path` prefix, `language`, `include_tests`                                                                             | Source files that no other indexed file imports: likely dead files                                       |
+| `hub_files`         | optional `path` prefix, `language`, `include_tests`, `limit` (1-100, default 20)                                                | The files most other files import, ranked by direct importers, with transitive reach                     |
+| `similar_code`      | `path`; optional `symbol`, `scope`, `language`, `include_same_file`, `limit` (1-50, default 10), `min_score` (0-1, default 0.8) | Code elsewhere in the index that is close in meaning to a file or one of its symbols, with scores        |
+| `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                                        | The symbols of a file or of every file under a directory, with kind and lines but no code                |
+| `index_status`      | none                                                                                                                            | Index name, embedding provider, counts, watcher state and warnings                                       |
 
 ## file_dependencies
 
@@ -162,6 +163,26 @@ Counted over 9 linked files. Imports resolve by path only, so files used through
 ```
 
 The same output is available from the terminal with `repolens hubs [--path <prefix>] [--language <lang>] [--include-tests] [--limit <n>] [--json] [--index <name>]`.
+
+## similar_code
+
+Finds code elsewhere in the index that is close in meaning to an indexed file, or to one symbol of it. It reads the vectors that are already stored for the file's chunks and searches the index with each of them, so it makes no call to the embedding provider. Use it before writing a new helper, to find code that already does the same thing, or to find copy-pasted code.
+
+`path` is the indexed file. `symbol` limits the comparison to one symbol, by name (`login`) or as `Parent.name` (`AuthService.login`); a symbol that is not in the file is an error that lists the symbols it has. Without a symbol, every chunk of the file is compared, up to 50. `scope` (a directory prefix such as `src/`) and `language` limit where matches may come from. Matches inside the source file are left out unless `include_same_file` is true, and a chunk is never reported as a match of itself.
+
+`min_score` is the lowest cosine similarity reported (0 to 1, default 0.8) and `limit` how many matches are shown (1 to 50, default 10). A target that several source chunks reach is listed once, with its best score and the source chunk it matched best. Matches are ordered by score, then path, then start line. The header reads "N of TOTAL" when the list is cut, and a note appears when the file had more than 50 chunks. A result with no match above `min_score` is normal text, not an error. A file that is not indexed is an error.
+
+Scores come from embeddings, so a high score means similar meaning, not a proven duplicate. Read the match before reusing it.
+
+```text
+Similar to AuthService.login in src/auth.ts: 1 chunk compared, min score 0.8
+Matches (2 of 2):
+  0.934  src/session.ts:10-24  function signIn (like AuthService.login 20-30)
+  0.861  lib/users.py:1-9  function check_login (like AuthService.login 20-30)
+Scores come from embeddings, so a high score means similar meaning, not a proven duplicate.
+```
+
+The same output is available from the terminal with `repolens similar <file> [--symbol <name>] [--scope <prefix>] [--language <lang>] [--include-same-file] [--limit <n>] [--min-score <x>] [--json] [--index <name>]`.
 
 ## symbol_outline
 
