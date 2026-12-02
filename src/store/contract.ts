@@ -176,5 +176,18 @@ export function runVectorStoreContract(name: string, makeStore: () => Promise<Ve
       const found = await store.findChunks({ name: 'run', pathPrefix: 'b/', limit: 2 });
       expect(found.map((c) => c.path)).toEqual(['b/g.ts']);
     });
+
+    it('returns stored vectors by id and leaves out unknown ids', async () => {
+      const a = stored(makeChunk('src/a.ts'), [1, 0, 0]);
+      // Unit vectors, because Qdrant normalises vectors in a Cosine collection.
+      const b = stored(makeChunk('src/b.ts'), [0, Math.SQRT1_2, Math.SQRT1_2]);
+      await store.upsert([a, b]);
+      const unknown = chunkId(makeChunk('src/missing.ts'));
+      const vectors = await store.getVectors([b.id, unknown, a.id]);
+      expect([...vectors.keys()].sort()).toEqual([a.id, b.id].sort());
+      expect(vectors.get(a.id)?.[0]).toBeCloseTo(1, 4);
+      expect(vectors.get(b.id)?.[1]).toBeCloseTo(Math.SQRT1_2, 3);
+      expect(await store.getVectors([])).toEqual(new Map());
+    });
   });
 }

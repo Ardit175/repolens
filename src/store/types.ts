@@ -44,6 +44,11 @@ export interface VectorStore {
    * `language`. Filters apply before `limit`. Ordered by path then start line.
    */
   findChunks(query: ChunkQuery): Promise<Chunk[]>;
+  /**
+   * Returns the stored vectors of the given chunk ids (see `chunkId`). Ids that are not stored are
+   * left out of the map.
+   */
+  getVectors(ids: string[]): Promise<Map<string, number[]>>;
   count(): Promise<number>;
   /** Vector size of the collection, or undefined when the collection does not exist yet. */
   dimensions(): Promise<number | undefined>;

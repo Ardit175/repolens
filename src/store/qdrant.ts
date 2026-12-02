@@ -164,6 +164,23 @@ export class QdrantVectorStore implements VectorStore {
     return sortChunks(chunks).slice(0, limit);
   }
 
+  async getVectors(ids: string[]): Promise<Map<string, number[]>> {
+    const result = new Map<string, number[]>();
+    if (ids.length === 0) return result;
+    const response = await this.send('POST', '/points', {
+      ids,
+      with_payload: false,
+      with_vector: true,
+    });
+    const body = (await response!.json()) as {
+      result: { id: string | number; vector?: number[] }[];
+    };
+    for (const point of body.result) {
+      if (Array.isArray(point.vector)) result.set(String(point.id), point.vector);
+    }
+    return result;
+  }
+
   async count(): Promise<number> {
     const response = await this.send('POST', '/points/count', { exact: true });
     const body = (await response!.json()) as { result: { count: number } };

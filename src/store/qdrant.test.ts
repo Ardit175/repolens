@@ -262,4 +262,25 @@ describe('QdrantVectorStore', () => {
   it('defaults to the global fetch and the repolens collection', () => {
     expect(() => new QdrantVectorStore({ url: 'http://localhost:6333' })).not.toThrow();
   });
+
+  describe('getVectors', () => {
+    it('retrieves points by id with vectors and skips points without one', async () => {
+      const { store, calls } = setup([
+        json({ result: [{ id: 'a', vector: [1, 0] }, { id: 'b' }] }),
+      ]);
+      const vectors = await store.getVectors(['a', 'b']);
+      expect(calls[0]).toMatchObject({
+        url: 'http://qdrant:6333/collections/repolens/points',
+        method: 'POST',
+        body: { ids: ['a', 'b'], with_payload: false, with_vector: true },
+      });
+      expect(vectors).toEqual(new Map([['a', [1, 0]]]));
+    });
+
+    it('sends no request for an empty id list', async () => {
+      const { store, calls } = setup([]);
+      expect(await store.getVectors([])).toEqual(new Map());
+      expect(calls).toHaveLength(0);
+    });
+  });
 });
