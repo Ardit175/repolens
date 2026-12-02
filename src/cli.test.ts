@@ -949,6 +949,84 @@ describe('repolens index, search and doctor with a store', () => {
     process.exitCode = undefined;
   });
 
+  it('similar prints the code that resembles a file', async () => {
+    const { deps } = memory();
+    const body = 'export function load() {\n  return JSON.parse(readFileSync(path));\n}\n';
+    write('src/a.ts', body);
+    write('src/b.ts', body.replace('load', 'read'));
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'similar', 'src/a.ts');
+    expect(out).toContain('Similar to src/a.ts: 1 chunk compared, min score 0.8');
+    expect(out).toMatch(/\d\.\d{3} {2}src\/b\.ts:1-3 {2}function read \(like load 1-3\)/);
+    expect(out.endsWith('\n')).toBe(true);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('similar --json and the options print the result as JSON', async () => {
+    const { deps } = memory();
+    const body = 'export function load() {\n  return 1;\n}\n';
+    write('src/a.ts', body);
+    write('src/b.ts', body.replace('load', 'read'));
+    write('lib/c.ts', body.replace('load', 'fetchIt'));
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(
+      deps,
+      'similar',
+      'src/a.ts',
+      '--json',
+      '--symbol',
+      'load',
+      '--scope',
+      'src/',
+      '--language',
+      'typescript',
+      '--include-same-file',
+      '--limit',
+      '5',
+      '--min-score',
+      '0.5',
+    );
+    const result = JSON.parse(out) as {
+      symbol: string;
+      sources: number;
+      minScore: number;
+      matches: { path: string; score: number }[];
+    };
+    expect(result).toMatchObject({ symbol: 'load', sources: 1, minScore: 0.5 });
+    expect(result.matches.map((m) => m.path)).toEqual(['src/b.ts']);
+  });
+
+  it('similar reports an unknown file and an unknown symbol with exit code 1', async () => {
+    const { deps } = memory();
+    write('src/a.ts', 'export function a() { return 1; }\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'similar', 'a.ts');
+    expect(err).toContain('error: a.ts is not indexed.');
+    expect(out).toBe('');
+    expect(process.exitCode).toBe(1);
+    err = '';
+    await runWith(deps, 'similar', 'src/a.ts', '--symbol', 'nothing');
+    expect(err).toContain('Symbol "nothing" is not defined in src/a.ts');
+    expect(out).toBe('');
+  });
+
+  it.each(['0', '51', '2.5', 'many'])('similar rejects --limit %s', async (limit) => {
+    await run('similar', 'a.ts', '--limit', limit);
+    expect(err).toMatch(/positive integer|at most 50/);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
+  it.each(['-0.1', '1.5', 'high', ''])('similar rejects --min-score "%s"', async (score) => {
+    await run('similar', 'a.ts', '--min-score', score);
+    expect(err).toContain('must be a number from 0 to 1');
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
   it('outline prints the symbols of a directory without code', async () => {
     const { deps } = memory();
     write(
@@ -1102,6 +1180,7 @@ describe('repolens index, search and doctor with a store', () => {
       ['unused', () => ['unused']],
       ['orphans', () => ['orphans']],
       ['hubs', () => ['hubs']],
+      ['similar', () => ['similar', 'a.ts']],
       ['outline', () => ['outline']],
       ['cycles', () => ['cycles']],
       ['map', (d: string) => ['map', '-o', path.join(d, 'm.html')]],
