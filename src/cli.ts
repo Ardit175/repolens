@@ -62,6 +62,7 @@ import {
   type SymbolOutlineInput,
 } from './outline.js';
 import { formatHubFiles, getHubFiles, MAX_HUB_LIMIT } from './hubs.js';
+import { findDuplicateCode, formatDuplicateCode, MAX_DUPLICATE_GROUPS } from './duplicates.js';
 import { findSimilarCode, formatSimilarCode, MAX_SIMILAR_LIMIT } from './similar.js';
 import { formatUnimportedFiles, getUnimportedFiles } from './orphans.js';
 import { formatUnusedSymbols, getUnusedSymbols } from './unused.js';
@@ -156,6 +157,14 @@ function parseSimilarLimit(value: string): number {
   const limit = parsePositiveInt(value);
   if (limit > MAX_SIMILAR_LIMIT) {
     throw new InvalidArgumentError(`must be at most ${MAX_SIMILAR_LIMIT}.`);
+  }
+  return limit;
+}
+
+function parseDuplicateLimit(value: string): number {
+  const limit = parsePositiveInt(value);
+  if (limit > MAX_DUPLICATE_GROUPS) {
+    throw new InvalidArgumentError(`must be at most ${MAX_DUPLICATE_GROUPS}.`);
   }
   return limit;
 }
@@ -899,6 +908,52 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
           ...(options.minScore === undefined ? {} : { minScore: options.minScore }),
         });
         io.out((options.json ? JSON.stringify(result, null, 2) : formatSimilarCode(result)) + '\n');
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('duplicates')
+      .description('Find groups of near-duplicate code across the index')
+      .option('--path <prefix>', 'only compare chunks under this directory prefix, e.g. src/')
+      .option('--language <lang>', 'only compare chunks of this language, e.g. typescript')
+      .option('--include-tests', 'also compare chunks of test files')
+      .option(
+        '--min-score <x>',
+        'lowest similarity of a pair, 0 to 1 (default 0.95)',
+        parseMinScore,
+      )
+      .option(
+        '--limit <n>',
+        `how many groups to return, 1-${MAX_DUPLICATE_GROUPS}`,
+        parseDuplicateLimit,
+      )
+      .option('--json', 'print the groups as JSON'),
+  ).action(
+    async (options: {
+      path?: string;
+      language?: string;
+      includeTests?: boolean;
+      minScore?: number;
+      limit?: number;
+      json?: boolean;
+      index?: string;
+    }) => {
+      try {
+        const { store } = deps.createRuntime(options.index);
+        const result = await findDuplicateCode(store, {
+          ...(options.path === undefined ? {} : { pathPrefix: options.path }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(options.includeTests === true ? { includeTests: true } : {}),
+          ...(options.minScore === undefined ? {} : { minScore: options.minScore }),
+          ...(options.limit === undefined ? {} : { limit: options.limit }),
+        });
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatDuplicateCode(result)) + '\n',
+        );
       } catch (error) {
         fail(io, error);
       }
