@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.18.0](https://github.com/Ardit175/repolens/compare/repolens-v0.17.0...repolens-v0.18.0) (2026-12-03)
+
+
+### Features
+
+* add duplicate code detection and fix search path prefixes ([3321f19](https://github.com/Ardit175/repolens/commit/3321f1983b8b5ec70d10e2b306113fc8ea171e60))
+* add similar code search from stored vectors ([e96e3ab](https://github.com/Ardit175/repolens/commit/e96e3abd4ceb62b4a84b8b69beffaa697653c669))
+* add the duplicate_code MCP tool ([4e1c48e](https://github.com/Ardit175/repolens/commit/4e1c48e6c072a0470f9eeb8c3eb39fbbfd7a108c))
+* add the repolens duplicates command ([5d0448b](https://github.com/Ardit175/repolens/commit/5d0448b7485d97de4d29f04eeb7c79e85174b814))
+* add the repolens similar command ([d9d7120](https://github.com/Ardit175/repolens/commit/d9d7120814f3c71bde853195a0a1170e12ea992c))
+* add the similar_code MCP tool ([c9c3430](https://github.com/Ardit175/repolens/commit/c9c34303f043b18231ac6407bc37dd889869c86f))
+* find code similar to a file or symbol from the stored vectors ([bec5937](https://github.com/Ardit175/repolens/commit/bec5937ce40a90a0f7e8aebd7e8644170f8bbdcf))
+* find groups of near-duplicate code from the stored vectors ([25af80f](https://github.com/Ardit175/repolens/commit/25af80fa368be17b944c802492f21624b044b757))
+* read stored vectors by chunk id from the vector stores ([9c80fa3](https://github.com/Ardit175/repolens/commit/9c80fa364dc74d763e483b5249872805b7e04bfb))
+
+
+### Bug Fixes
+
+* read search path prefixes as whole directories ([0c501ea](https://github.com/Ardit175/repolens/commit/0c501ea39bd64d6dcb3b3d0b2f14480e0b8f3c42))
+
 ## [0.17.0](https://github.com/Ardit175/repolens/compare/repolens-v0.16.0...repolens-v0.17.0) (2026-11-30)
 
 
