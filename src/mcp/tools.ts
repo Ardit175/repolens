@@ -14,6 +14,7 @@ import { describeMatch, searchIndex, type SearchMode } from '../search.js';
 import { formatIndexStatus, getIndexStatus } from '../status.js';
 import { formatSymbolOutline, getSymbolOutline } from '../outline.js';
 import { formatHubFiles, getHubFiles } from '../hubs.js';
+import { findDuplicateCode, formatDuplicateCode } from '../duplicates.js';
 import { findSimilarCode, formatSimilarCode } from '../similar.js';
 import { formatUnimportedFiles, getUnimportedFiles } from '../orphans.js';
 import { formatUnusedSymbols, getUnusedSymbols } from '../unused.js';
@@ -501,4 +502,27 @@ export async function similarCode(runtime: Runtime, input: SimilarCodeToolInput)
     }
     throw error;
   }
+}
+
+export interface DuplicateCodeToolInput {
+  path?: string | undefined;
+  language?: string | undefined;
+  include_tests?: boolean | undefined;
+  min_score?: number | undefined;
+  limit?: number | undefined;
+}
+
+/** Groups of near-duplicate chunks across the index, found from the stored vectors. */
+export async function duplicateCode(
+  runtime: Runtime,
+  input: DuplicateCodeToolInput,
+): Promise<string> {
+  const result = await findDuplicateCode(runtime.store, {
+    ...(input.path === undefined ? {} : { pathPrefix: input.path }),
+    ...(input.language === undefined ? {} : { language: input.language }),
+    ...(input.include_tests === undefined ? {} : { includeTests: input.include_tests }),
+    ...(input.min_score === undefined ? {} : { minScore: input.min_score }),
+    ...(input.limit === undefined ? {} : { limit: input.limit }),
+  });
+  return formatDuplicateCode(result);
 }

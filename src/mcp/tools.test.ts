@@ -17,6 +17,7 @@ import {
   listFiles,
   MAX_GRAPH_LEVEL_NODES,
   searchCode,
+  duplicateCode,
   similarCode,
   symbolOutline,
   ToolError,
@@ -512,6 +513,39 @@ describe('similarCode', () => {
     const error = await similarCode(runtime, { path: 'src/db.ts', limit: 0 }).catch(
       (e: unknown) => e,
     );
+    expect(error).toBeInstanceOf(RangeError);
+    expect(error).not.toBeInstanceOf(ToolError);
+  });
+});
+
+describe('duplicateCode', () => {
+  it('reports the groups found in the index', async () => {
+    const text = await duplicateCode(await seededRuntime(), { min_score: 0 });
+    expect(text).toContain('Duplicate code:');
+    expect(text).toContain('Group 1:');
+    expect(text).toContain('read both before merging them');
+  });
+
+  it('honours the filters and the limit', async () => {
+    const runtime = await seededRuntime();
+    const text = await duplicateCode(runtime, {
+      path: 'src',
+      language: 'typescript',
+      include_tests: true,
+      min_score: 0,
+      limit: 1,
+    });
+    expect(text).toContain('among');
+    expect(text).not.toContain('scripts/seed.py');
+  });
+
+  it('answers normally when nothing reaches the min score', async () => {
+    const text = await duplicateCode(await seededRuntime(), { min_score: 1 });
+    expect(text).toContain('No pair of chunks reaches the min score of 1.');
+  });
+
+  it('lets a bad number through as a plain error', async () => {
+    const error = await duplicateCode(await seededRuntime(), { limit: 0 }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(RangeError);
     expect(error).not.toBeInstanceOf(ToolError);
   });
