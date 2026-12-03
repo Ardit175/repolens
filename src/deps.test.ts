@@ -4,6 +4,7 @@ import {
   getFileDependencies,
   MAX_DEPS_PER_LEVEL,
   normalisePath,
+  toDirectoryPrefix,
   UnknownFileError,
   type FileDependencies,
 } from './deps.js';
@@ -64,6 +65,18 @@ describe('normalisePath', () => {
 
   it('reads the root (., ./ or .\\) as the empty path', () => {
     for (const root of ['.', './', '.\\', ' . ', '././']) expect(normalisePath(root)).toBe('');
+  });
+});
+
+describe('toDirectoryPrefix', () => {
+  it('turns a path prefix into a whole directory with a trailing slash', () => {
+    for (const prefix of ['src', 'src/', './src', ' src\\ '])
+      expect(toDirectoryPrefix(prefix)).toBe('src/');
+    expect(toDirectoryPrefix('src/deep')).toBe('src/deep/');
+  });
+
+  it('reads the root as no prefix', () => {
+    for (const root of ['', '.', './', ' . ']) expect(toDirectoryPrefix(root)).toBe('');
   });
 });
 

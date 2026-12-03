@@ -28,13 +28,14 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the sixteen tools with schemas', async () => {
+  it('identifies itself and advertises the seventeen tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'affected_tests',
       'call_graph',
       'change_impact',
+      'duplicate_code',
       'file_context',
       'file_dependencies',
       'find_references',
@@ -227,6 +228,33 @@ describe('repolens MCP server', () => {
       { path: 'src/db.ts', min_score: 1.1 },
     ]) {
       expect((await call('similar_code', bad)).isError).toBe(true);
+    }
+  });
+
+  it('duplicate_code lists duplicate groups and validates its input', async () => {
+    const found = await call('duplicate_code', { min_score: 0 });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('Duplicate code:');
+    const filtered = await call('duplicate_code', {
+      path: 'scripts',
+      language: 'rust',
+      include_tests: true,
+      min_score: 0.5,
+      limit: 50,
+    });
+    expect(filtered.isError).toBe(false);
+    expect(filtered.text).toContain('No chunks with stored vectors matched the filter');
+    for (const bad of [
+      { path: '' },
+      { language: '' },
+      { include_tests: 'yes' },
+      { limit: 0 },
+      { limit: 51 },
+      { limit: 1.5 },
+      { min_score: -0.1 },
+      { min_score: 1.1 },
+    ]) {
+      expect((await call('duplicate_code', bad)).isError).toBe(true);
     }
   });
 

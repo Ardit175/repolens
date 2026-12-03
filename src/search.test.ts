@@ -71,6 +71,43 @@ describe('searchIndex', () => {
     expect(byLanguage.map((h) => h.chunk.name)).toEqual(['seed']);
   });
 
+  it('reads a path prefix as a whole directory, with or without a trailing slash', async () => {
+    const store = new InMemoryVectorStore();
+    const embeddings = new FakeEmbeddingProvider();
+    await store.ensureCollection(embeddings.dimensions);
+    const chunks = [
+      makeChunk('src/load.ts', { name: 'load', content: 'function load config file' }),
+      makeChunk('srcx/load.ts', { name: 'load', content: 'function load config other' }),
+    ];
+    const vectors = await embeddings.embed(chunks.map((c) => c.content));
+    await store.upsert(
+      chunks.map((chunk, i) => ({ id: chunkId(chunk), chunk, vector: vectors[i]! })),
+    );
+    for (const pathPrefix of ['src', 'src/', './src', ' src ']) {
+      for (const mode of ['hybrid', 'semantic'] as const) {
+        const hits = await searchIndex({
+          store,
+          embeddings,
+          query: 'load',
+          limit: 5,
+          mode,
+          filter: { pathPrefix, language: 'typescript' },
+        });
+        expect(hits.map((h) => h.chunk.path)).toEqual(['src/load.ts']);
+      }
+    }
+    for (const pathPrefix of ['.', './', '']) {
+      const hits = await searchIndex({
+        store,
+        embeddings,
+        query: 'load',
+        limit: 5,
+        filter: { pathPrefix },
+      });
+      expect(hits.map((h) => h.chunk.path).sort()).toEqual(['src/load.ts', 'srcx/load.ts']);
+    }
+  });
+
   it('rejects a blank query', async () => {
     const { store, embeddings } = await seeded();
     await expect(searchIndex({ store, embeddings, query: '   ', limit: 3 })).rejects.toThrow(

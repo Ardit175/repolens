@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers sixteen read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers seventeen read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
 
 | Tool                | Arguments                                                                                                                       | Returns                                                                                                  |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -18,6 +18,7 @@
 | `unimported_files`  | optional `path` prefix, `language`, `include_tests`                                                                             | Source files that no other indexed file imports: likely dead files                                       |
 | `hub_files`         | optional `path` prefix, `language`, `include_tests`, `limit` (1-100, default 20)                                                | The files most other files import, ranked by direct importers, with transitive reach                     |
 | `similar_code`      | `path`; optional `symbol`, `scope`, `language`, `include_same_file`, `limit` (1-50, default 10), `min_score` (0-1, default 0.8) | Code elsewhere in the index that is close in meaning to a file or one of its symbols, with scores        |
+| `duplicate_code`    | optional `path` prefix, `language`, `include_tests`, `min_score` (0-1, default 0.95), `limit` (1-50, default 20)                | Groups of near-duplicate chunks across the index, with the best and weakest score of each group          |
 | `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                                        | The symbols of a file or of every file under a directory, with kind and lines but no code                |
 | `index_status`      | none                                                                                                                            | Index name, embedding provider, counts, watcher state and warnings                                       |
 
@@ -183,6 +184,28 @@ Scores come from embeddings, so a high score means similar meaning, not a proven
 ```
 
 The same output is available from the terminal with `repolens similar <file> [--symbol <name>] [--scope <prefix>] [--language <lang>] [--include-same-file] [--limit <n>] [--min-score <x>] [--json] [--index <name>]`.
+
+## duplicate_code
+
+Lists groups of near-duplicate code across the index. Each indexed function or method is searched for its nearest neighbours using the vector that is already stored, so the tool makes no call to the embedding provider. Use it to find copy-pasted code and refactoring candidates.
+
+`path` (a directory prefix such as `src`) and `language` limit which chunks are compared. Test files are skipped, as sources and as matches, unless `include_tests` is true, and whole-file chunks of configs and docs are ignored. `min_score` is the lowest cosine similarity of a pair (0 to 1, default 0.95). Pairs that share a chunk form one group, so a group can hold chunks that are not all as close to each other as `min_score`; the header of each group gives the best and weakest pair score inside it. Pairs in the same file count. Groups are ordered by best score, then size, then first member, and cut to `limit` (1 to 50, default 20). A group lists at most 20 members and says how many more there are. At most 2000 chunks are compared, and a note appears when that cap or the group limit cut the result. A result with no group is normal text, not an error.
+
+Scores come from embeddings, so a high score means near-identical meaning. Read the members before merging them.
+
+```text
+Duplicate code: 2 groups (3 pairs) among 40 chunks, min score 0.95
+Group 1: 3 chunks, score 0.991-0.998
+  src/config.ts:3-9  function loadConfig
+  src/settings.ts:10-16  function readConfig
+  lib/env.ts:1-7  function getConfig
+Group 2: 2 chunks, score 0.962
+  src/auth.ts:20-30  method AuthService.login
+  src/session.ts:5-15  function signIn
+Scores come from embeddings, so a high score means near-identical meaning; read both before merging them.
+```
+
+The same output is available from the terminal with `repolens duplicates [--path <prefix>] [--language <lang>] [--include-tests] [--min-score <x>] [--limit <n>] [--json] [--index <name>]`.
 
 ## symbol_outline
 

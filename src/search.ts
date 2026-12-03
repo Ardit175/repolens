@@ -1,5 +1,6 @@
 import type { Chunk } from './chunker/types.js';
 import type { EmbeddingProvider } from './embeddings/index.js';
+import { toDirectoryPrefix } from './deps.js';
 import { chunkId } from './store/ids.js';
 import type { SearchFilter, VectorStore } from './store/index.js';
 
@@ -74,19 +75,34 @@ async function findByName(
 }
 
 /**
+ * The stores match `pathPrefix` by whole directories, so `src` and `./src` become `src/`, and the
+ * root (`.` or an empty prefix) drops the path filter.
+ */
+function directoryFilter(filter: SearchFilter | undefined): SearchFilter | undefined {
+  if (filter?.pathPrefix === undefined) return filter;
+  const pathPrefix = toDirectoryPrefix(filter.pathPrefix);
+  return {
+    ...(pathPrefix === '' ? {} : { pathPrefix }),
+    ...(filter.language === undefined ? {} : { language: filter.language }),
+  };
+}
+
+/**
  * Embeds the query and returns the closest chunks.
  *
  * In hybrid mode (the default), identifiers in the query are also looked up as exact
  * symbol names. The result order is: name matches that the vector search also found
  * (best score first), then name-only matches (path and line order, score null), then
  * the remaining vector hits. There are no duplicates and the list is cut to `limit`.
+ * A path prefix is read as a directory (see `directoryFilter`).
  */
 export async function searchIndex(options: SearchOptions): Promise<RankedHit[]> {
   const query = options.query.trim();
   if (query === '') throw new Error('Search query must not be empty');
+  const filter = directoryFilter(options.filter);
   const [vector] = await options.embeddings.embed([query]);
   if (vector === undefined) throw new Error('Embedding provider returned no vector for the query');
-  const vectorHits = await options.store.search(vector, options.limit, options.filter);
+  const vectorHits = await options.store.search(vector, options.limit, filter);
   const semantic = vectorHits.map(({ chunk, score }): RankedHit => ({
     chunk,
     score,
@@ -95,9 +111,7 @@ export async function searchIndex(options: SearchOptions): Promise<RankedHit[]> 
   if ((options.mode ?? 'hybrid') === 'semantic') return semantic;
 
   const found = await Promise.all(
-    extractIdentifiers(query).map((identifier) =>
-      findByName(options.store, identifier, options.filter),
-    ),
+    extractIdentifiers(query).map((identifier) => findByName(options.store, identifier, filter)),
   );
   const named = new Map<string, Chunk>();
   for (const chunk of found.flat()) named.set(chunkId(chunk), chunk);

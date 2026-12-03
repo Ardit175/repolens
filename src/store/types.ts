@@ -8,7 +8,10 @@ export interface StoredChunk {
 }
 
 export interface SearchFilter {
-  /** Only chunks whose POSIX path starts with this prefix. */
+  /**
+   * Only chunks under this directory, written with a trailing slash (`src/`). Stores match whole
+   * directories, so a prefix without the slash matches nothing; callers use `toDirectoryPrefix`.
+   */
   pathPrefix?: string;
   language?: string;
 }

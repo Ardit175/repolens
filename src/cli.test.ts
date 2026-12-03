@@ -1027,6 +1027,69 @@ describe('repolens index, search and doctor with a store', () => {
     process.exitCode = undefined;
   });
 
+  it('duplicates prints groups of near-duplicate code', async () => {
+    const { deps } = memory();
+    const body = 'export function load() {\n  return JSON.parse(readFileSync(path));\n}\n';
+    write('src/a.ts', body);
+    write('src/b.ts', body.replace('load', 'read'));
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'duplicates', '--min-score', '0.5');
+    expect(out).toContain('Duplicate code: 1 group (1 pair) among 2 chunks, min score 0.5');
+    expect(out).toContain('Group 1: 2 chunks, score ');
+    expect(out).toContain('  src/a.ts:1-3  function load');
+    expect(out).toContain('  src/b.ts:1-3  function read');
+    expect(out.endsWith('\n')).toBe(true);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('duplicates --json and the options print the result as JSON', async () => {
+    const { deps } = memory();
+    const body = 'export function load() {\n  return 1;\n}\n';
+    write('src/a.ts', body);
+    write('src/b.ts', body.replace('load', 'read'));
+    write('lib/c.ts', body.replace('load', 'fetchIt'));
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(
+      deps,
+      'duplicates',
+      '--json',
+      '--path',
+      'src',
+      '--language',
+      'typescript',
+      '--include-tests',
+      '--limit',
+      '5',
+      '--min-score',
+      '0.5',
+    );
+    const result = JSON.parse(out) as {
+      scanned: number;
+      minScore: number;
+      groups: { members: { path: string }[] }[];
+    };
+    expect(result).toMatchObject({ scanned: 2, minScore: 0.5 });
+    expect(result.groups.map((g) => g.members.map((m) => m.path))).toEqual([
+      ['src/a.ts', 'src/b.ts'],
+    ]);
+  });
+
+  it.each(['0', '51', '2.5', 'many'])('duplicates rejects --limit %s', async (limit) => {
+    await run('duplicates', '--limit', limit);
+    expect(err).toMatch(/positive integer|at most 50/);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
+  it.each(['-0.1', '1.5', 'high', ''])('duplicates rejects --min-score "%s"', async (score) => {
+    await run('duplicates', '--min-score', score);
+    expect(err).toContain('must be a number from 0 to 1');
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
   it('outline prints the symbols of a directory without code', async () => {
     const { deps } = memory();
     write(
@@ -1181,6 +1244,7 @@ describe('repolens index, search and doctor with a store', () => {
       ['orphans', () => ['orphans']],
       ['hubs', () => ['hubs']],
       ['similar', () => ['similar', 'a.ts']],
+      ['duplicates', () => ['duplicates']],
       ['outline', () => ['outline']],
       ['cycles', () => ['cycles']],
       ['map', (d: string) => ['map', '-o', path.join(d, 'm.html')]],

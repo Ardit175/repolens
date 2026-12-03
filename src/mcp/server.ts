@@ -7,6 +7,7 @@ import { MAX_DEPS_DEPTH } from '../deps.js';
 import { MAX_HUB_LIMIT } from '../hubs.js';
 import { MAX_IMPACT_DEPTH } from '../impact.js';
 import { OUTLINE_KINDS } from '../outline.js';
+import { MAX_DUPLICATE_GROUPS } from '../duplicates.js';
 import { MAX_SIMILAR_LIMIT } from '../similar.js';
 import type { Runtime } from '../runtime.js';
 import {
@@ -26,6 +27,7 @@ import {
   MAX_REFERENCE_LIMIT,
   MAX_SEARCH_RESULTS,
   searchCode,
+  duplicateCode,
   similarCode,
   symbolOutline,
   ToolError,
@@ -353,6 +355,45 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => similarCode(runtime, input)),
+  );
+
+  server.registerTool(
+    'duplicate_code',
+    {
+      description:
+        'Lists groups of near-duplicate chunks across the index, found from the stored embeddings (no embedding call): functions and methods whose meaning is almost identical, each group with its members and the best and weakest score inside it. Use it to find copy-pasted code and refactoring candidates. Test files are skipped unless include_tests is set, and whole-file chunks of configs and docs are ignored. Scores come from embeddings, so a high score means near-identical meaning: read the members before merging them.',
+      inputSchema: {
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only compare chunks under this directory, e.g. "src/"'),
+        language: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only compare chunks of this language, e.g. "typescript"'),
+        include_tests: z
+          .boolean()
+          .optional()
+          .describe('Also compare chunks of test files, default false'),
+        min_score: z
+          .number()
+          .min(0)
+          .max(1)
+          .optional()
+          .describe('Lowest similarity of a pair, 0 to 1, default 0.95'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_DUPLICATE_GROUPS)
+          .optional()
+          .describe(`How many groups to return, 1-${MAX_DUPLICATE_GROUPS}, default 20`),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => duplicateCode(runtime, input)),
   );
 
   server.registerTool(

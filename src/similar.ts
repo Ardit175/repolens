@@ -1,5 +1,5 @@
 import type { Chunk } from './chunker/types.js';
-import { normalisePath, UnknownFileError } from './deps.js';
+import { normalisePath, toDirectoryPrefix, UnknownFileError } from './deps.js';
 import { UnknownSymbolError } from './impact.js';
 import { chunkId } from './store/ids.js';
 import type { SearchFilter, VectorStore } from './store/types.js';
@@ -84,11 +84,6 @@ function unknownSymbol(symbol: string, path: string, chunks: Chunk[]): UnknownSy
   return new UnknownSymbolError(`Symbol "${symbol}" is not defined in ${path}. ${hint}`);
 }
 
-/** Stores match a path prefix by whole directories (`src/`), so `src` becomes `src/`. */
-function toDirectory(prefix: string): string {
-  return prefix === '' || prefix.endsWith('/') ? prefix : `${prefix}/`;
-}
-
 function validate(limit: number, minScore: number): void {
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_SIMILAR_LIMIT) {
     throw new RangeError(`limit must be an integer from 1 to ${MAX_SIMILAR_LIMIT}`);
@@ -147,7 +142,7 @@ export async function findSimilarCode(
   });
   const sourceKeys = new Set(sources.map((s) => key(s.chunk.path, s.chunk.startLine)));
 
-  const scope = toDirectory(input.scope === undefined ? '' : normalisePath(input.scope));
+  const scope = input.scope === undefined ? '' : toDirectoryPrefix(input.scope);
   const filter: SearchFilter = {
     ...(scope === '' ? {} : { pathPrefix: scope }),
     ...(input.language === undefined ? {} : { language: input.language }),

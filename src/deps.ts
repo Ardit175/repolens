@@ -61,6 +61,16 @@ export function normalisePath(input: string): string {
   return result === '.' ? '' : result;
 }
 
+/**
+ * Turns a path prefix into a whole-directory prefix the stores can match: normalised as in
+ * `normalisePath`, then given a trailing `/`, so `src` and `./src/` both become `src/`. The root
+ * (`''`, `.` or `./`) becomes `''`, which callers read as no filter.
+ */
+export function toDirectoryPrefix(input: string): string {
+  const prefix = normalisePath(input);
+  return prefix === '' || prefix.endsWith('/') ? prefix : `${prefix}/`;
+}
+
 function suggestionsFor(requested: string, indexed: ReadonlySet<string>): string[] {
   const name = path.posix.basename(requested);
   if (name === '') return [];

@@ -17,6 +17,14 @@ function cosine(a: number[], b: number[]): number {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
+/**
+ * Matches a path prefix the way Qdrant does with `dir_prefixes`: only a whole directory ending in
+ * `/` matches, so `src/` finds `src/a.ts` but `src` and `sr` find nothing, as in the real store.
+ */
+function inDirectory(path: string, prefix: string): boolean {
+  return prefix.endsWith('/') && path.startsWith(prefix);
+}
+
 export class InMemoryVectorStore implements VectorStore {
   private readonly items = new Map<string, StoredChunk>();
   private vectorSize: number | undefined;
@@ -60,7 +68,7 @@ export class InMemoryVectorStore implements VectorStore {
     const hits: SearchHit[] = [];
     for (const item of this.items.values()) {
       const { chunk } = item;
-      if (filter?.pathPrefix !== undefined && !chunk.path.startsWith(filter.pathPrefix)) continue;
+      if (filter?.pathPrefix !== undefined && !inDirectory(chunk.path, filter.pathPrefix)) continue;
       if (filter?.language !== undefined && chunk.language !== filter.language) continue;
       hits.push({ chunk, score: cosine(vector, item.vector) });
     }
@@ -73,7 +81,7 @@ export class InMemoryVectorStore implements VectorStore {
       if (query.path !== undefined && chunk.path !== query.path) continue;
       if (query.name !== undefined && chunk.name !== query.name) continue;
       if (query.parent !== undefined && chunk.parent !== query.parent) continue;
-      if (query.pathPrefix !== undefined && !chunk.path.startsWith(query.pathPrefix)) continue;
+      if (query.pathPrefix !== undefined && !inDirectory(chunk.path, query.pathPrefix)) continue;
       if (query.language !== undefined && chunk.language !== query.language) continue;
       matches.push(chunk);
     }
