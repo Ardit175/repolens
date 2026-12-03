@@ -89,6 +89,20 @@ export function runVectorStoreContract(name: string, makeStore: () => Promise<Ve
       expect(top.map((h) => h.chunk.path).sort()).toEqual(['src/a/x.ts', 'src/b/y.ts']);
     });
 
+    it('matches a path prefix by whole directories only', async () => {
+      await store.upsert([
+        stored(makeChunk('src/a.ts'), [1, 0, 0]),
+        stored(makeChunk('srcx/b.ts'), [1, 0, 0]),
+      ]);
+      const dir = await store.search([1, 0, 0], 10, { pathPrefix: 'src/' });
+      expect(dir.map((h) => h.chunk.path)).toEqual(['src/a.ts']);
+      expect(await store.search([1, 0, 0], 10, { pathPrefix: 'src' })).toEqual([]);
+      expect(await store.search([1, 0, 0], 10, { pathPrefix: 'sr' })).toEqual([]);
+      expect(await store.findChunks({ pathPrefix: 'src' })).toEqual([]);
+      const found = await store.findChunks({ pathPrefix: 'src/' });
+      expect(found.map((c) => c.path)).toEqual(['src/a.ts']);
+    });
+
     it('filters by language and combines filters', async () => {
       await store.upsert([
         stored(makeChunk('src/a.ts'), [1, 0, 0]),
