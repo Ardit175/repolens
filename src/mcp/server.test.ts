@@ -1,13 +1,19 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seededRuntime } from './fixtures.js';
 import { createServer } from './server.js';
 
 let client: Client;
 
-async function connect(withTests = false): Promise<void> {
-  const server = createServer(await seededRuntime({ withTests }), '1.2.3');
+async function connect(withTests = false, root?: string): Promise<void> {
+  const runtime = await seededRuntime({ withTests });
+  if (root !== undefined) runtime.root = root;
+  const server = createServer(runtime, '1.2.3');
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   client = new Client({ name: 'test', version: '0' });
   await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
@@ -28,12 +34,13 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the seventeen tools with schemas', async () => {
+  it('identifies itself and advertises the eighteen tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'affected_tests',
       'call_graph',
+      'change_hotspots',
       'change_impact',
       'duplicate_code',
       'file_context',
@@ -272,6 +279,92 @@ describe('repolens MCP server', () => {
     expect((await call('hub_files', { path: '' })).isError).toBe(true);
     expect((await call('hub_files', { language: '' })).isError).toBe(true);
     expect((await call('hub_files', { include_tests: 'yes' })).isError).toBe(true);
+  });
+
+  it('change_hotspots needs the repository checkout and validates its input', async () => {
+    const missing = await call('change_hotspots', {});
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toBe(
+      'change_hotspots reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+    for (const bad of [
+      { since: '-x' },
+      { since: '' },
+      { since: 'x'.repeat(101) },
+      { limit: 0 },
+      { limit: 101 },
+      { limit: 1.5 },
+      { path: '' },
+      { language: '' },
+      { include_tests: 'yes' },
+    ]) {
+      expect((await call('change_hotspots', bad)).isError).toBe(true);
+    }
+  });
+
+  describe('change_hotspots with a git checkout', () => {
+    let repo: string;
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+        stdio: 'ignore',
+      });
+    const commit = (file: string, content: string) => {
+      mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      writeFileSync(path.join(repo, file), content);
+      git('add', '-A');
+      git('commit', '-m', `change ${file}`);
+    };
+
+    beforeEach(async () => {
+      repo = mkdtempSync(path.join(tmpdir(), 'repolens-hotspots-'));
+      git('init', '-q');
+      commit('src/auth.ts', 'a1\n');
+      commit('src/db.ts', 'd1\n');
+      commit('src/db.ts', 'd2\n');
+      commit('scripts/seed.py', 's1\n');
+      commit('docs/readme.md', 'r1\n');
+      await client.close();
+      await connect(false, repo);
+    });
+
+    afterEach(() => {
+      rmSync(repo, { recursive: true, force: true });
+    });
+
+    it('ranks changed indexed files by commits times importers', async () => {
+      const { isError, text } = await call('change_hotspots', {});
+      expect(isError).toBe(false);
+      const lines = text.split('\n');
+      expect(lines[0]).toContain('Change hotspots (3 of 3 changed files');
+      expect(lines[1]).toContain('src/db.ts (typescript): 2 commits, 3 lines, 1 importer, score 4');
+      expect(lines[2]).toContain('scripts/seed.py (python): 1 commit');
+      expect(text).toContain('1 changed path is not in the index.');
+    });
+
+    it('applies the filters', async () => {
+      const found = await call('change_hotspots', {
+        path: 'src/',
+        language: 'typescript',
+        limit: 1,
+        since: '1 year ago',
+      });
+      expect(found.isError).toBe(false);
+      expect(found.text).toContain('Change hotspots since 1 year ago (1 of 2 changed files');
+      expect(found.text).not.toContain('scripts/seed.py');
+    });
+
+    it('returns git failures as tool errors', async () => {
+      const notRepo = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+      try {
+        await client.close();
+        await connect(false, notRepo);
+        const result = await call('change_hotspots', {});
+        expect(result.isError).toBe(true);
+        expect(result.text).toContain('is not inside a git repository');
+      } finally {
+        rmSync(notRepo, { recursive: true, force: true });
+      }
+    });
   });
 
   it('symbol_outline lists symbols without code and validates its input', async () => {
