@@ -37,7 +37,7 @@ import {
   getChangeImpact,
   MAX_IMPACT_DEPTH,
 } from './impact.js';
-import { changedFiles } from './git.js';
+import { changedFiles, fileChurn, type ChurnOptions, type FileChurn } from './git.js';
 import { indexRepository, type IndexStats } from './indexer.js';
 import { detectLanguage, hasKnownExtension } from './language.js';
 import { buildMapData } from './map/build.js';
@@ -62,6 +62,7 @@ import {
   type SymbolOutlineInput,
 } from './outline.js';
 import { formatHubFiles, getHubFiles, MAX_HUB_LIMIT } from './hubs.js';
+import { formatChangeHotspots, getChangeHotspots, MAX_HOTSPOT_LIMIT } from './hotspots.js';
 import { findDuplicateCode, formatDuplicateCode, MAX_DUPLICATE_GROUPS } from './duplicates.js';
 import { findSimilarCode, formatSimilarCode, MAX_SIMILAR_LIMIT } from './similar.js';
 import { formatUnimportedFiles, getUnimportedFiles } from './orphans.js';
@@ -83,6 +84,7 @@ export interface Deps {
   createRuntime: (index?: string) => Runtime;
   listIndexes: () => Promise<IndexInfo[]>;
   changedFiles: (root: string, ref?: string) => Promise<string[]>;
+  fileChurn: (root: string, options?: ChurnOptions) => Promise<FileChurn[]>;
   dropIndex: (name: string) => Promise<{ chunks: boolean; graph: boolean }>;
   createEmbeddings: () => EmbeddingProvider;
   serve: (runtime: Runtime, version: string) => Promise<void>;
@@ -94,6 +96,7 @@ const defaultDeps: Deps = {
   createRuntime: (index) => createRuntime(process.env, index === undefined ? {} : { index }),
   listIndexes: () => listIndexes(qdrantConnection()),
   changedFiles,
+  fileChurn,
   dropIndex: (name) => dropIndex(qdrantConnection(), name),
   createEmbeddings: () => createEmbeddingProvider(),
   serve: serveStdio,
@@ -145,13 +148,16 @@ function parseDepsDepth(value: string): number {
   return depth;
 }
 
-function parseHubLimit(value: string): number {
-  const limit = parsePositiveInt(value);
-  if (limit > MAX_HUB_LIMIT) {
-    throw new InvalidArgumentError(`must be at most ${MAX_HUB_LIMIT}.`);
-  }
-  return limit;
+function parseLimitUpTo(max: number): (value: string) => number {
+  return (value) => {
+    const limit = parsePositiveInt(value);
+    if (limit > max) throw new InvalidArgumentError(`must be at most ${max}.`);
+    return limit;
+  };
 }
+
+const parseHubLimit = parseLimitUpTo(MAX_HUB_LIMIT);
+const parseHotspotLimit = parseLimitUpTo(MAX_HOTSPOT_LIMIT);
 
 function parseSimilarLimit(value: string): number {
   const limit = parsePositiveInt(value);
@@ -501,13 +507,19 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
     program
       .command('serve')
       .description('Serve the index to an MCP client over stdio (search_code, get_symbol, ...)')
+      .option('--watch <path>', 'index this directory first and keep the index fresh while serving')
       .option(
-        '--watch <path>',
-        'index this directory first and keep the index fresh while serving',
+        '--root <path>',
+        'repository checkout the index was built from, used by change_hotspots',
       ),
-  ).action(async (options: { watch?: string; index?: string }) => {
+  ).action(async (options: { watch?: string; root?: string; index?: string }) => {
     try {
       const runtime = deps.createRuntime(options.index);
+      const root = options.root ?? options.watch;
+      if (root !== undefined) {
+        assertDirectory(root);
+        runtime.root = root;
+      }
       if (options.watch !== undefined) {
         assertDirectory(options.watch);
         // stdout carries the MCP protocol, so all watch output goes to stderr.
@@ -858,6 +870,53 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
           ...(options.limit === undefined ? {} : { limit: options.limit }),
         });
         io.out((options.json ? JSON.stringify(result, null, 2) : formatHubFiles(result)) + '\n');
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('hotspots')
+      .description(
+        'Rank files by how often git changed them, weighted by how many files import them',
+      )
+      .option('--root <path>', 'indexed repository root', '.')
+      .option('--since <date>', 'only commits newer than this, e.g. "6 months ago" or 2026-01-01')
+      .option('--path <prefix>', 'only report files under this directory prefix, e.g. src/')
+      .option('--language <lang>', 'only report this language, e.g. typescript')
+      .option('--include-tests', 'count imports from test files and report test files')
+      .option('--limit <n>', `how many files to report, 1-${MAX_HOTSPOT_LIMIT}`, parseHotspotLimit)
+      .option('--json', 'print the hotspots as JSON'),
+  ).action(
+    async (options: {
+      root: string;
+      since?: string;
+      path?: string;
+      language?: string;
+      includeTests?: boolean;
+      limit?: number;
+      json?: boolean;
+      index?: string;
+    }) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const churn = await deps.fileChurn(
+          options.root,
+          options.since === undefined ? {} : { since: options.since },
+        );
+        const result = await getChangeHotspots(store, graph, {
+          churn,
+          ...(options.since === undefined ? {} : { since: options.since }),
+          ...(options.path === undefined ? {} : { pathPrefix: options.path }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(options.includeTests === true ? { includeTests: true } : {}),
+          ...(options.limit === undefined ? {} : { limit: options.limit }),
+        });
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatChangeHotspots(result)) + '\n',
+        );
       } catch (error) {
         fail(io, error);
       }

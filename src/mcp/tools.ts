@@ -13,6 +13,8 @@ import type { Runtime } from '../runtime.js';
 import { describeMatch, searchIndex, type SearchMode } from '../search.js';
 import { formatIndexStatus, getIndexStatus } from '../status.js';
 import { formatSymbolOutline, getSymbolOutline } from '../outline.js';
+import { fileChurn, GitError } from '../git.js';
+import { formatChangeHotspots, getChangeHotspots } from '../hotspots.js';
 import { formatHubFiles, getHubFiles } from '../hubs.js';
 import { findDuplicateCode, formatDuplicateCode } from '../duplicates.js';
 import { findSimilarCode, formatSimilarCode } from '../similar.js';
@@ -469,6 +471,44 @@ export async function hubFiles(runtime: Runtime, input: HubFilesToolInput): Prom
     ...(input.limit === undefined ? {} : { limit: input.limit }),
   });
   return formatHubFiles(result);
+}
+
+export interface ChangeHotspotsToolInput {
+  since?: string | undefined;
+  path?: string | undefined;
+  language?: string | undefined;
+  include_tests?: boolean | undefined;
+  limit?: number | undefined;
+}
+
+/** The indexed files git changed most, weighted by how many files import them. */
+export async function changeHotspots(
+  runtime: Runtime,
+  input: ChangeHotspotsToolInput,
+): Promise<string> {
+  if (runtime.root === undefined) {
+    throw new ToolError(
+      'change_hotspots reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+  }
+  try {
+    const churn = await fileChurn(
+      runtime.root,
+      input.since === undefined ? {} : { since: input.since },
+    );
+    const result = await getChangeHotspots(runtime.store, runtime.graph, {
+      churn,
+      ...(input.since === undefined ? {} : { since: input.since }),
+      ...(input.path === undefined ? {} : { pathPrefix: input.path }),
+      ...(input.language === undefined ? {} : { language: input.language }),
+      ...(input.include_tests === undefined ? {} : { includeTests: input.include_tests }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    });
+    return formatChangeHotspots(result);
+  } catch (error) {
+    if (error instanceof GitError) throw new ToolError(error.message);
+    throw error;
+  }
 }
 
 export interface SimilarCodeToolInput {

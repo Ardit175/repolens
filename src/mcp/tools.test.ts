@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Runtime } from '../runtime.js';
 import { seededRuntime } from './fixtures.js';
@@ -6,6 +10,7 @@ import type { GraphEdge } from '../graph/types.js';
 import {
   affectedTests,
   callGraph,
+  changeHotspots,
   changeImpact,
   fileContext,
   fileDependencies,
@@ -468,6 +473,40 @@ describe('hubFiles', () => {
   it('answers normally when nothing matches the filters', async () => {
     const text = await hubFiles(await seededRuntime(), { path: 'nowhere/', language: 'rust' });
     expect(text).toContain('No indexed file that matches the filters is imported');
+  });
+});
+
+describe('changeHotspots', () => {
+  it('raises a ToolError without a repository root', async () => {
+    await expect(changeHotspots(await seededRuntime(), {})).rejects.toThrow(ToolError);
+    await expect(changeHotspots(await seededRuntime(), {})).rejects.toThrow('--root <path>');
+  });
+
+  it('turns a git failure into a ToolError', async () => {
+    const notRepo = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+    try {
+      const withRoot = { ...(await seededRuntime()), root: notRepo };
+      await expect(changeHotspots(withRoot, {})).rejects.toThrow(ToolError);
+      await expect(changeHotspots(withRoot, {})).rejects.toThrow('not inside a git repository');
+      await expect(changeHotspots(withRoot, { since: '-x' })).rejects.toThrow(
+        'invalid --since value',
+      );
+    } finally {
+      rmSync(notRepo, { recursive: true, force: true });
+    }
+  });
+
+  it('reports an empty history without error', async () => {
+    const repo = mkdtempSync(path.join(tmpdir(), 'repolens-empty-'));
+    try {
+      execFileSync('git', ['-C', repo, 'init', '-q']);
+      const withRoot = { ...(await seededRuntime()), root: repo };
+      expect(await changeHotspots(withRoot, { include_tests: true, limit: 5 })).toContain(
+        'No indexed file was changed in git history.',
+      );
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 });
 

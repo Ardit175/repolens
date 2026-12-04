@@ -4,6 +4,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { MAX_CHANGED_FILES, MAX_TESTS_DEPTH } from '../affected-tests.js';
 import { MAX_DEPS_DEPTH } from '../deps.js';
+import { MAX_HOTSPOT_LIMIT } from '../hotspots.js';
 import { MAX_HUB_LIMIT } from '../hubs.js';
 import { MAX_IMPACT_DEPTH } from '../impact.js';
 import { OUTLINE_KINDS } from '../outline.js';
@@ -13,6 +14,7 @@ import type { Runtime } from '../runtime.js';
 import {
   affectedTests,
   callGraph,
+  changeHotspots,
   changeImpact,
   fileContext,
   fileDependencies,
@@ -310,6 +312,48 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => hubFiles(runtime, input)),
+  );
+
+  server.registerTool(
+    'change_hotspots',
+    {
+      description:
+        'Ranks indexed files by how often git changed them (non-merge commits and lines, optionally since a date), weighted by how many indexed files import them directly (score = commits × (importers + 1)), at most 100. Use it to find code that changes often and that much of the codebase depends on: likely places for bugs, merge conflicts and refactoring. Needs the server to be started with --root <path> or --watch <path> so it can read git history. Test files are not counted unless include_tests is set.',
+      inputSchema: {
+        since: z
+          .string()
+          .min(1)
+          .max(100)
+          .refine((value) => !value.startsWith('-'), 'must not start with "-"')
+          .optional()
+          .describe(
+            'Only commits newer than this, e.g. "6 months ago" or "2026-01-01"; default all',
+          ),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only report files under this directory, e.g. "src/"; counting stays global'),
+        language: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only report this language, e.g. "typescript"'),
+        include_tests: z
+          .boolean()
+          .optional()
+          .describe('Count imports from test files and report test files, default false'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_HOTSPOT_LIMIT)
+          .optional()
+          .describe(`How many files to report, 1-${MAX_HOTSPOT_LIMIT}, default 20`),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => changeHotspots(runtime, input)),
   );
 
   server.registerTool(

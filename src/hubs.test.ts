@@ -5,6 +5,7 @@ import {
   DEFAULT_HUB_LIMIT,
   formatHubFiles,
   getHubFiles,
+  importerCounts,
   MAX_HUB_LIMIT,
   type HubFilesInput,
 } from './hubs.js';
@@ -209,6 +210,26 @@ describe('getHubFiles', () => {
     } as unknown as InMemoryVectorStore;
     const result = await getHubFiles(untouched, graph, { links });
     expect(paths(result)).toEqual(['src/b.ts']);
+  });
+});
+
+describe('importerCounts', () => {
+  it('counts distinct importers per file and drops self imports and test files by default', async () => {
+    const files = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/a.test.ts'];
+    const imports = {
+      'src/a.ts': ['./c.js', './c', './a.js'],
+      'src/b.ts': ['./c.js'],
+      'src/a.test.ts': ['./a.js', './c.js'],
+    };
+    const { store, graph } = await setup(files, imports);
+    const links = await loadFileLinks(store, graph);
+    expect(importerCounts(links, false)).toEqual(new Map([['src/c.ts', 2]]));
+    expect(importerCounts(links, true)).toEqual(
+      new Map([
+        ['src/c.ts', 3],
+        ['src/a.ts', 1],
+      ]),
+    );
   });
 });
 

@@ -13,6 +13,8 @@ export interface Runtime {
   embeddings: EmbeddingProvider;
   /** Set while a watcher keeps this index fresh, so status reports can show it. */
   watch?: WatchState;
+  /** Checkout the index was built from, for tools that read git history; set by `serve --root` or `serve --watch`. */
+  root?: string;
 }
 
 /**
