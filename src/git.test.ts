@@ -240,7 +240,9 @@ describe('fileChurn', () => {
       ['a.ts', 2, 2, 0],
       ['src/b.ts', 3, 5, 4],
     ]);
-    expect(churn[0]!.lastChanged).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+    expect(churn[0]!.lastChanged).toMatch(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/,
+    );
   });
 
   it('does not count merge commits', async () => {
@@ -284,7 +286,9 @@ describe('fileChurn', () => {
     commitAllAt('one', '2024-03-04T05:06:07Z');
     write('a.ts', '1\n2\n');
     commitAllAt('two', '2024-05-06T07:08:09Z');
-    expect((await fileChurn(repo))[0]!.lastChanged).toBe('2024-05-06T07:08:09+00:00');
+    // Newer git prints UTC as `Z`, older git as `+00:00`: compare the instant, not the text.
+    const { lastChanged } = (await fileChurn(repo))[0]!;
+    expect(Date.parse(lastChanged)).toBe(Date.parse('2024-05-06T07:08:09Z'));
   });
 
   it('only reports files under a subdirectory root, relative to it', async () => {
