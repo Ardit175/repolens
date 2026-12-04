@@ -23,11 +23,12 @@ Each index name maps to two Qdrant collections: `<name>` holds the chunks and `<
 | `repolens index <path> --dry-run`        | Only walks the directory and counts files per language (no Qdrant, no embeddings)                                               |
 | `repolens watch <path>`                  | Indexes once, then re-indexes changed files as you edit; `--debounce <ms>` (default 300)                                        |
 | `repolens search "<query>"`              | Hybrid search; `-n` result count, `--path` prefix, `--language`, `--semantic` (no name boost)                                   |
-| `repolens serve`                         | Serves the index over MCP on stdio; `--watch <path>` indexes and keeps it fresh                                                 |
+| `repolens serve`                         | Serves the index over MCP on stdio; `--watch <path>` indexes and keeps it fresh; `--root <path>` for `change_hotspots`          |
 | `repolens map`                           | Writes a self-contained HTML dependency map; `-o` output file, `--path` prefix filter                                           |
 | `repolens deps <file>`                   | Files a file imports and files that import it; `--direction imports\|importers\|both`, `--depth` 1 to 5 (default 1), `--json`   |
 | `repolens impact <file>`                 | What a change to a file or symbol can reach; `--symbol <name>`, `--depth` 1 to 5 (default 1), `--json`                          |
 | `repolens tests <files...>`              | Test files to run after changing files; `--changed [ref]` takes them from git, `--root`, `--depth` 1 to 5 (default 3), `--json` |
+| `repolens hotspots`                      | Files git changed most, weighted by importers; `--root`, `--since <date>`, `--path`, `--language`, `--limit`, `--json`          |
 | `repolens bench <path> --queries <file>` | Index time, search latency and recall; `--mode hybrid\|semantic` (see [benchmarks](benchmarks.md))                              |
 | `repolens status`                        | Shows file, chunk and language counts, provider, vector size and warnings for one index; `--json`                               |
 | `repolens indexes`                       | Lists the indexes in Qdrant with chunk, file and dimension counts                                                               |

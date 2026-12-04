@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers seventeen read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers eighteen read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
 
 | Tool                | Arguments                                                                                                                       | Returns                                                                                                  |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -17,6 +17,7 @@
 | `import_cycles`     | optional `path` prefix                                                                                                          | Groups of files that import each other in a ring, each with one shortest import loop                     |
 | `unimported_files`  | optional `path` prefix, `language`, `include_tests`                                                                             | Source files that no other indexed file imports: likely dead files                                       |
 | `hub_files`         | optional `path` prefix, `language`, `include_tests`, `limit` (1-100, default 20)                                                | The files most other files import, ranked by direct importers, with transitive reach                     |
+| `change_hotspots`   | optional `since`, `path` prefix, `language`, `include_tests`, `limit` (1-100, default 20); needs `serve --root` or `--watch`    | Files git changed most, weighted by their direct importers (commits × (importers + 1))                   |
 | `similar_code`      | `path`; optional `symbol`, `scope`, `language`, `include_same_file`, `limit` (1-50, default 10), `min_score` (0-1, default 0.8) | Code elsewhere in the index that is close in meaning to a file or one of its symbols, with scores        |
 | `duplicate_code`    | optional `path` prefix, `language`, `include_tests`, `min_score` (0-1, default 0.95), `limit` (1-50, default 20)                | Groups of near-duplicate chunks across the index, with the best and weakest score of each group          |
 | `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                                        | The symbols of a file or of every file under a directory, with kind and lines but no code                |
@@ -164,6 +165,24 @@ Counted over 9 linked files. Imports resolve by path only, so files used through
 ```
 
 The same output is available from the terminal with `repolens hubs [--path <prefix>] [--language <lang>] [--include-tests] [--limit <n>] [--json] [--index <name>]`.
+
+## change_hotspots
+
+Ranks indexed files by how often git changed them, weighted by how many other indexed files import them: `score = commits × (importers + 1)`. A file that changes often and that much of the code depends on is where bugs, merge conflicts and refactoring pay off most, so it ranks first; a file that changes often but nothing imports still shows up through its commit count. Each line shows the non-merge commits, the lines added plus deleted, the direct importers (counted like `hub_files`), the score and the date of the last change. Ties go to more commits, then more lines, then the path.
+
+`since` limits the history to newer commits and is passed to git as `--since`, so `"6 months ago"`, `"2 weeks ago"` and `"2026-01-01"` all work; without it the newest 5000 commits that touch the root are read. Renames are not followed, so a moved file counts from the move on and its old path is no longer indexed. `path` (a whole directory, so `src` never matches `srcx/`) and `language` limit what is reported; importer counting stays global. Test files are neither reported nor counted as importers unless `include_tests` is true. Changed paths that are not in the index (deleted files, ignored files) are counted in the closing note.
+
+The tool reads git history from the checkout the index was built from, so the server must know where it is: start it with `repolens serve --root <path>` or `repolens serve --watch <path>`. Without one, or when the path is not a git repository, the tool returns an error result that says so.
+
+```text
+Change hotspots since 3 months ago (3 of 85 changed files, ranked by commits × (importers + 1)):
+  src/language.ts (typescript): 8 commits, 101 lines, 19 importers, score 160, last 2026-11-09
+  src/deps.ts (typescript): 6 commits, 271 lines, 14 importers, score 90, last 2026-12-03
+  src/store/types.ts (typescript): 5 commits, 64 lines, 17 importers, score 90, last 2026-12-03
+Importers resolve by path only, so files used through packages have lower counts than they should; test files are not counted.
+```
+
+The same output is available from the terminal with `repolens hotspots [--root <path>] [--since <date>] [--path <prefix>] [--language <lang>] [--include-tests] [--limit <n>] [--json] [--index <name>]`, where `--root` (default `.`) is the indexed repository root.
 
 ## similar_code
 
