@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildProgram, main, type Deps } from './cli.js';
 import { InMemoryGraphStore } from './graph/store.js';
-import { GitError } from './git.js';
+import { GitError, type ChurnOptions, type FileChurn } from './git.js';
 import { resolveIndexName, type IndexInfo } from './indexes.js';
 import type { Runtime } from './runtime.js';
 import { InMemoryVectorStore } from './store/index.js';
@@ -160,6 +160,9 @@ describe('repolens index, search and doctor with a store', () => {
     changedCalls.length = 0;
     changedResult = [];
     changedError = undefined;
+    churnCalls.length = 0;
+    churnResult = [];
+    churnError = undefined;
     dropCalls.length = 0;
     indexInfos = [];
     dropResult = { chunks: true, graph: true };
@@ -179,6 +182,14 @@ describe('repolens index, search and doctor with a store', () => {
     changedCalls.push({ root, ref });
     if (changedError) throw changedError;
     return changedResult;
+  };
+  const churnCalls: { root: string; since: string | undefined }[] = [];
+  let churnResult: FileChurn[] = [];
+  let churnError: Error | undefined;
+  const fileChurn = async (root: string, options: ChurnOptions = {}) => {
+    churnCalls.push({ root, since: options.since });
+    if (churnError) throw churnError;
+    return churnResult;
   };
   let indexInfos: IndexInfo[] = [];
   let dropResult = { chunks: true, graph: true };
@@ -202,6 +213,7 @@ describe('repolens index, search and doctor with a store', () => {
         createEmbeddings: () => embeddings,
         listIndexes: async () => indexInfos,
         changedFiles,
+        fileChurn,
         dropIndex,
         serve,
         watch,
@@ -327,6 +339,7 @@ describe('repolens index, search and doctor with a store', () => {
       createEmbeddings: () => new FakeEmbeddingProvider(),
       listIndexes: async () => indexInfos,
       changedFiles,
+      fileChurn,
       dropIndex,
       serve,
       watch,
@@ -351,6 +364,7 @@ describe('repolens index, search and doctor with a store', () => {
       createEmbeddings: () => new FakeEmbeddingProvider(),
       listIndexes: async () => indexInfos,
       changedFiles,
+      fileChurn,
       dropIndex,
       serve,
       watch,
@@ -949,6 +963,111 @@ describe('repolens index, search and doctor with a store', () => {
     process.exitCode = undefined;
   });
 
+  const churn = (file: string, commits: number, lines = 10): FileChurn => ({
+    path: file,
+    commits,
+    added: lines,
+    deleted: 0,
+    lastChanged: '2026-03-04T10:00:00+00:00',
+  });
+
+  it('hotspots ranks changed files by commits times importers', async () => {
+    const { deps } = memory();
+    write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
+    write('src/b.ts', 'export function b() { return 1; }\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    churnResult = [churn('src/a.ts', 3), churn('src/b.ts', 2), churn('gone.ts', 9)];
+    await runWith(deps, 'hotspots', '--root', dir, '--since', '6 months ago');
+    expect(churnCalls).toEqual([{ root: dir, since: '6 months ago' }]);
+    expect(out).toContain('Change hotspots since 6 months ago (2 of 2 changed files');
+    expect(out).toContain(
+      '  src/b.ts (typescript): 2 commits, 10 lines, 1 importer, score 4, last 2026-03-04',
+    );
+    expect(out.indexOf('src/b.ts')).toBeLessThan(out.indexOf('src/a.ts'));
+    expect(out).toContain('1 changed path is not in the index.');
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('hotspots --json passes the filters through and defaults the root', async () => {
+    const { deps } = memory();
+    write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
+    write('src/b.ts', 'export function b() { return 1; }\n');
+    write('src/b.test.ts', "import { b } from './b.js';\nexport function t() { return b(); }\n");
+    write('lib/c.py', 'def other():\n    return 1\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    churnResult = [
+      churn('src/a.ts', 1),
+      churn('src/b.ts', 1),
+      churn('src/b.test.ts', 5),
+      churn('lib/c.py', 4),
+    ];
+    await runWith(
+      deps,
+      'hotspots',
+      '--json',
+      '--path',
+      'src/',
+      '--language',
+      'typescript',
+      '--include-tests',
+      '--limit',
+      '1',
+    );
+    expect(churnCalls).toEqual([{ root: '.', since: undefined }]);
+    const result = JSON.parse(out) as {
+      files: { path: string; score: number }[];
+      total: number;
+      testsCounted: boolean;
+      filtered: boolean;
+    };
+    expect(result.files).toMatchObject([{ path: 'src/b.test.ts', score: 5 }]);
+    expect(result).toMatchObject({ total: 3, testsCounted: true, filtered: true });
+  });
+
+  it('hotspots reports a git failure and exits 1', async () => {
+    const { deps } = memory();
+    churnError = new GitError('. is not inside a git repository');
+    await runWith(deps, 'hotspots');
+    expect(err).toBe('error: . is not inside a git repository\n');
+    expect(out).toBe('');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it.each(['0', '101', '2.5', 'many'])('hotspots rejects --limit %s', async (limit) => {
+    await run('hotspots', '--limit', limit);
+    expect(err).toContain('error:');
+    expect(err).toMatch(/positive integer|at most 100/);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+  });
+
+  it('serve --root gives the served runtime the checkout, and --watch does when --root is absent', async () => {
+    const { deps } = memory();
+    const seen: (Runtime | undefined)[] = [];
+    const capture = { ...deps, serve: async (runtime: Runtime) => void seen.push(runtime) };
+    await runWith(capture, 'serve', '--root', dir);
+    expect(seen.pop()?.root).toBe(dir);
+    await runWith(capture, 'serve');
+    expect(seen.pop()?.root).toBeUndefined();
+    const other = path.join(dir, 'other');
+    mkdirSync(other);
+    await runWith(capture, 'serve', '--root', other, '--watch', dir);
+    expect(seen.pop()?.root).toBe(other);
+    await runWith(capture, 'serve', '--watch', dir);
+    expect(seen.pop()?.root).toBe(dir);
+  });
+
+  it('serve --root rejects a path that is not a directory', async () => {
+    const { deps } = memory();
+    served.length = 0;
+    await runWith(deps, 'serve', '--root', path.join(dir, 'missing'));
+    expect(err).toContain('is not a directory');
+    expect(process.exitCode).toBe(1);
+    expect(served).toHaveLength(0);
+  });
+
   it('similar prints the code that resembles a file', async () => {
     const { deps } = memory();
     const body = 'export function load() {\n  return JSON.parse(readFileSync(path));\n}\n';
@@ -1243,6 +1362,7 @@ describe('repolens index, search and doctor with a store', () => {
       ['unused', () => ['unused']],
       ['orphans', () => ['orphans']],
       ['hubs', () => ['hubs']],
+      ['hotspots', () => ['hotspots']],
       ['similar', () => ['similar', 'a.ts']],
       ['duplicates', () => ['duplicates']],
       ['outline', () => ['outline']],
