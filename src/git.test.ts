@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { changedFiles, GitError } from './git.js';
+import { changedFiles, fileChurn, GitError, parseNumstatLog } from './git.js';
 
 let repo: string;
 
@@ -24,6 +24,28 @@ function write(rel: string, content = 'x'): void {
 function commitAll(message: string): void {
   git('add', '-A');
   git('-c', 'commit.gpgsign=false', 'commit', '-m', message);
+}
+
+/** Commits everything with fixed author and committer dates. */
+function commitAllAt(message: string, date: string): void {
+  git('add', '-A');
+  execFileSync(
+    'git',
+    [
+      '-C',
+      repo,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-m',
+      message,
+    ],
+    { stdio: 'pipe', env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } },
+  );
 }
 
 beforeEach(() => {
@@ -150,6 +172,199 @@ describe('changedFiles outside a repository', () => {
     const plain = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
     try {
       await expect(changedFiles(plain)).rejects.toThrow(
+        new GitError(`${plain} is not inside a git repository`),
+      );
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+});
+
+const marker = (hash: string, date: string) => `\x01${hash} ${date}\0\n`;
+
+describe('parseNumstatLog', () => {
+  it('returns nothing for empty output', () => {
+    expect(parseNumstatLog('')).toEqual([]);
+  });
+
+  it('sums commits and lines per file, keeps the newest date and sorts by path', () => {
+    const output =
+      marker('h2', '2026-02-01T10:00:00+00:00') +
+      ['1\t2\tb.ts', '5\t0\ta.ts'].join('\0') +
+      '\0' +
+      marker('h1', '2026-01-01T10:00:00+00:00').slice(0, -1) +
+      ['3\t4\tb.ts'].join('\0') +
+      '\0';
+    expect(parseNumstatLog(output)).toEqual([
+      { path: 'a.ts', commits: 1, added: 5, deleted: 0, lastChanged: '2026-02-01T10:00:00+00:00' },
+      { path: 'b.ts', commits: 2, added: 4, deleted: 6, lastChanged: '2026-02-01T10:00:00+00:00' },
+    ]);
+  });
+
+  it('keeps paths with spaces, tabs and unicode, and counts binary changes as zero lines', () => {
+    const output =
+      marker('h1', '2026-01-01T00:00:00+00:00') +
+      ['1\t1\tmy file.ts', '2\t0\twith\ttab.ts', '-\t-\timg/é.png'].join('\0') +
+      '\0';
+    expect(parseNumstatLog(output).map((f) => [f.path, f.commits, f.added, f.deleted])).toEqual([
+      ['img/é.png', 1, 0, 0],
+      ['my file.ts', 1, 1, 1],
+      ['with\ttab.ts', 1, 2, 0],
+    ]);
+  });
+
+  it('skips commits that touch no file and entries it cannot read', () => {
+    const output =
+      marker('h2', '2026-02-01T00:00:00+00:00') +
+      marker('h1', '2026-01-01T00:00:00+00:00').slice(0, -1) +
+      'garbage\0' +
+      '1\t1\ta.ts\0';
+    expect(parseNumstatLog(output)).toEqual([
+      { path: 'a.ts', commits: 1, added: 1, deleted: 1, lastChanged: '2026-01-01T00:00:00+00:00' },
+    ]);
+  });
+});
+
+describe('fileChurn', () => {
+  it('counts commits, added and deleted lines per file, sorted by path', async () => {
+    write('src/b.ts', '1\n2\n3\n');
+    write('a.ts', '1\n');
+    commitAll('init');
+    write('src/b.ts', '1\n2\n3\n4\n5\n');
+    commitAll('grow b');
+    write('src/b.ts', '1\n');
+    write('a.ts', '1\n2\n');
+    commitAll('shrink b, grow a');
+    const churn = await fileChurn(repo);
+    expect(churn.map((f) => [f.path, f.commits, f.added, f.deleted])).toEqual([
+      ['a.ts', 2, 2, 0],
+      ['src/b.ts', 3, 5, 4],
+    ]);
+    expect(churn[0]!.lastChanged).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
+  });
+
+  it('does not count merge commits', async () => {
+    write('a.ts', '1\n');
+    commitAll('init');
+    git('checkout', '-b', 'feature');
+    write('b.ts', '1\n');
+    commitAll('feature');
+    git('checkout', 'main');
+    write('a.ts', '1\n2\n');
+    commitAll('main');
+    git('merge', '--no-ff', '-m', 'merge feature', 'feature');
+    const churn = await fileChurn(repo);
+    expect(churn.map((f) => [f.path, f.commits])).toEqual([
+      ['a.ts', 2],
+      ['b.ts', 1],
+    ]);
+  });
+
+  it('excludes commits older than since', async () => {
+    write('old.ts', '1\n');
+    commitAllAt('old', '2020-01-01T12:00:00Z');
+    write('new.ts', '1\n');
+    write('old.ts', '1\n2\n');
+    commitAll('new');
+    const all = await fileChurn(repo);
+    expect(all.map((f) => [f.path, f.commits])).toEqual([
+      ['new.ts', 1],
+      ['old.ts', 2],
+    ]);
+    const recent = await fileChurn(repo, { since: '2021-01-01' });
+    expect(recent.map((f) => [f.path, f.commits, f.added])).toEqual([
+      ['new.ts', 1, 1],
+      ['old.ts', 1, 1],
+    ]);
+    expect(await fileChurn(repo, { since: '2099-01-01' })).toEqual([]);
+  });
+
+  it('reports the committer date of the newest commit as lastChanged', async () => {
+    write('a.ts', '1\n');
+    commitAllAt('one', '2024-03-04T05:06:07Z');
+    write('a.ts', '1\n2\n');
+    commitAllAt('two', '2024-05-06T07:08:09Z');
+    expect((await fileChurn(repo))[0]!.lastChanged).toBe('2024-05-06T07:08:09+00:00');
+  });
+
+  it('only reports files under a subdirectory root, relative to it', async () => {
+    write('pkg/a.ts', '1\n');
+    write('other/b.ts', '1\n');
+    commitAll('init');
+    write('other/b.ts', '1\n2\n');
+    commitAll('only other');
+    write('pkg/deep/c.ts', '1\n');
+    commitAll('pkg');
+    const churn = await fileChurn(path.join(repo, 'pkg'));
+    expect(churn.map((f) => [f.path, f.commits])).toEqual([
+      ['a.ts', 1],
+      ['deep/c.ts', 1],
+    ]);
+  });
+
+  it('shows a renamed file under its new path from the rename on and under the old path before', async () => {
+    write('src/old.ts', 'export const value = 1;\n');
+    commitAll('init');
+    git('mv', 'src/old.ts', 'src/new.ts');
+    commitAll('rename');
+    write('src/new.ts', 'export const value = 2;\n');
+    commitAll('edit');
+    const churn = await fileChurn(repo);
+    // --no-renames: the rename is a delete of the old path plus an add of the new one.
+    expect(churn.map((f) => [f.path, f.commits, f.added, f.deleted])).toEqual([
+      ['src/new.ts', 2, 2, 1],
+      ['src/old.ts', 2, 1, 1],
+    ]);
+  });
+
+  it('counts a binary file as a commit with no lines and keeps odd names intact', async () => {
+    writeFileSync(path.join(repo, 'img.bin'), Buffer.from([0, 1, 2, 0, 255]));
+    write('my file é.ts', '1\n');
+    commitAll('init');
+    writeFileSync(path.join(repo, 'img.bin'), Buffer.from([0, 9, 9, 0, 255, 7]));
+    commitAll('change binary');
+    const churn = await fileChurn(repo);
+    expect(churn.map((f) => [f.path, f.commits, f.added, f.deleted])).toEqual([
+      ['img.bin', 2, 0, 0],
+      ['my file é.ts', 1, 1, 0],
+    ]);
+  });
+
+  it('reads at most maxCommits commits, newest first, and clamps it to at least one', async () => {
+    write('a.ts', '1\n');
+    commitAll('one');
+    write('b.ts', '1\n');
+    commitAll('two');
+    write('c.ts', '1\n');
+    commitAll('three');
+    const paths = (churn: { path: string }[]) => churn.map((f) => f.path);
+    expect(paths(await fileChurn(repo, { maxCommits: 2 }))).toEqual(['b.ts', 'c.ts']);
+    expect(paths(await fileChurn(repo, { maxCommits: 0 }))).toEqual(['c.ts']);
+    expect(paths(await fileChurn(repo, { maxCommits: 1.9 }))).toEqual(['c.ts']);
+    expect(paths(await fileChurn(repo, { maxCommits: Number.NaN }))).toEqual(['c.ts']);
+    expect(paths(await fileChurn(repo, { maxCommits: 100 }))).toEqual(['a.ts', 'b.ts', 'c.ts']);
+  });
+
+  it('returns nothing for a repository without commits', async () => {
+    write('a.ts');
+    expect(await fileChurn(repo)).toEqual([]);
+  });
+
+  it('rejects an empty since and one that starts with a dash', async () => {
+    write('a.ts');
+    commitAll('init');
+    await expect(fileChurn(repo, { since: '' })).rejects.toThrow(
+      new GitError('invalid --since value ""'),
+    );
+    const attempt = fileChurn(repo, { since: '--output=pwned.txt' });
+    await expect(attempt).rejects.toBeInstanceOf(GitError);
+    await expect(attempt).rejects.toThrow('invalid --since value');
+  });
+
+  it('throws a GitError outside a repository', async () => {
+    const plain = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+    try {
+      await expect(fileChurn(plain)).rejects.toThrow(
         new GitError(`${plain} is not inside a git repository`),
       );
     } finally {

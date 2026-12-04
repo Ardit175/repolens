@@ -95,6 +95,12 @@ function countReach(start: string, importedBy: ReadonlyMap<string, ReadonlySet<s
   return seen.size - 1;
 }
 
+/** Distinct direct importers per file, over the same import graph hub_files counts. */
+export function importerCounts(links: FileLinks, includeTests: boolean): Map<string, number> {
+  const { importedBy } = buildImportGraph(links, includeTests);
+  return new Map([...importedBy].map(([file, importers]) => [file, importers.size]));
+}
+
 function clampLimit(limit: number | undefined): number {
   if (limit === undefined) return DEFAULT_HUB_LIMIT;
   return Math.min(Math.max(Math.floor(limit), 1), MAX_HUB_LIMIT);
