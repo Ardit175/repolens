@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.19.0](https://github.com/Ardit175/repolens/compare/repolens-v0.18.0...repolens-v0.19.0) (2026-12-04)
+
+
+### Features
+
+* add change hotspots from git history ([bbee714](https://github.com/Ardit175/repolens/commit/bbee714f9074b960e1fd4d59bc779fe32a86386e))
+* add repolens hotspots and serve --root ([3abd4c7](https://github.com/Ardit175/repolens/commit/3abd4c7ca2b61bc00c372f56679c1cb62a2d2187))
+* add the change_hotspots MCP tool ([9d95952](https://github.com/Ardit175/repolens/commit/9d95952b80c3a83814a9c5c8ae6cd71b5fde860f))
+* rank files by git churn weighted by their importers ([4333aa8](https://github.com/Ardit175/repolens/commit/4333aa843962ae4a725a1d277122b8c89c0f1ec0))
+
 ## [0.18.0](https://github.com/Ardit175/repolens/compare/repolens-v0.17.0...repolens-v0.18.0) (2026-12-03)
 
 
