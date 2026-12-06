@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1043,6 +1044,111 @@ describe('repolens index, search and doctor with a store', () => {
     process.exitCode = undefined;
   });
 
+  describe('cochange', () => {
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+        stdio: 'ignore',
+      });
+    const importer = "import { b } from './b.js';\nexport function a() { return b(); }\n";
+
+    /** a.ts imports b.ts, c.ts is unrelated, and all three change together in 3 commits. */
+    async function indexedRepo() {
+      const { deps } = memory();
+      git('init', '-q');
+      write('src/a.ts', importer);
+      write('src/b.ts', 'export function b() { return 1; }\n');
+      write('lib/c.py', 'def other():\n    return 1\n');
+      await runWith(deps, 'index', dir);
+      out = '';
+      for (let i = 1; i <= 3; i++) {
+        write('src/a.ts', `${importer}// ${i}\n`);
+        write('src/b.ts', `export function b() { return ${i}; }\n`);
+        write('lib/c.py', `def other():\n    return ${i}\n`);
+        git('add', '-A');
+        git('commit', '-m', `change ${i}`);
+      }
+      return deps;
+    }
+
+    it('lists files that change together without an import link', async () => {
+      const deps = await indexedRepo();
+      await runWith(deps, 'cochange', '--root', dir, '--since', '1 year ago');
+      expect(out).toContain('Co-change pairs since 1 year ago (2 of 2 pairs');
+      expect(out).toContain('lib/c.py <-> src/a.ts: 3 commits together (a 3, b 3), coupling 1');
+      expect(out).not.toContain('src/a.ts <-> src/b.ts');
+      expect(out).toContain('1 pair with an import link left out.');
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it('--json passes the filters through and defaults the root', async () => {
+      const deps = await indexedRepo();
+      const cwd = process.cwd();
+      process.chdir(dir);
+      try {
+        await runWith(
+          deps,
+          'cochange',
+          '--json',
+          '--include-linked',
+          '--include-tests',
+          '--path',
+          'src/',
+          '--language',
+          'typescript',
+          '--min-together',
+          '2',
+          '--min-coupling',
+          '0.5',
+          '--limit',
+          '1',
+        );
+      } finally {
+        process.chdir(cwd);
+      }
+      const result = JSON.parse(out) as {
+        pairs: { a: string; b: string; linked?: boolean }[];
+        total: number;
+        linkedIncluded: boolean;
+        testsCounted: boolean;
+        filtered: boolean;
+        minTogether: number;
+        minCoupling: number;
+      };
+      expect(result.pairs).toHaveLength(1);
+      expect(result).toMatchObject({
+        total: 3,
+        linkedIncluded: true,
+        testsCounted: true,
+        filtered: true,
+        minTogether: 2,
+        minCoupling: 0.5,
+      });
+    });
+
+    it('reports a git failure and exits 1', async () => {
+      const { deps } = memory();
+      await runWith(deps, 'cochange', '--root', dir);
+      expect(err).toBe(`error: ${dir} is not inside a git repository\n`);
+      expect(out).toBe('');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it.each([
+      [['--limit', '0'], /positive integer/],
+      [['--limit', '101'], /at most 100/],
+      [['--min-together', '1'], /at least 2/],
+      [['--min-together', '2.5'], /positive integer/],
+      [['--min-coupling', '1.5'], /from 0 to 1/],
+      [['--min-coupling', 'high'], /from 0 to 1/],
+    ])('rejects %j', async (args, message) => {
+      await run('cochange', ...args);
+      expect(err).toContain('error:');
+      expect(err).toMatch(message);
+      expect(process.exitCode).toBe(1);
+      process.exitCode = undefined;
+    });
+  });
+
   it('serve --root gives the served runtime the checkout, and --watch does when --root is absent', async () => {
     const { deps } = memory();
     const seen: (Runtime | undefined)[] = [];
@@ -1363,6 +1469,7 @@ describe('repolens index, search and doctor with a store', () => {
       ['orphans', () => ['orphans']],
       ['hubs', () => ['hubs']],
       ['hotspots', () => ['hotspots']],
+      ['cochange', () => ['cochange']],
       ['similar', () => ['similar', 'a.ts']],
       ['duplicates', () => ['duplicates']],
       ['outline', () => ['outline']],
