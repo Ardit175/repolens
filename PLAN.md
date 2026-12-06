@@ -32,6 +32,7 @@ Answer:
 - [x] Release workflow (release-please); cut v0.1.0 by merging its release PR when M1 is released
 - [x] docker-compose.yml for Qdrant
 - [x] Benchmark script (`repolens bench`, docs/benchmarks.md). The MCP contract test exists in src/mcp/server.test.ts and src/mcp/stdio.test.ts; fixture repos exist in test/fixtures
+- [ ] Review: no dependency vulnerability scan. `.github/workflows/ci.yml` and `security.yml` run lint, tests, gitleaks and CodeQL, but nothing runs `npm audit --omit=dev --audit-level=high` on the lockfile, so a vulnerable transitive package only shows up if Dependabot opens a PR. Add the audit as a CI step and to the weekly `security.yml` schedule.
 
 ### M1 Scaffold
 - [x] TypeScript project on Node 22 (ESM, strict), package `@ardit175/repolens` with a `repolens` bin, ESLint, Prettier, Vitest with coverage
