@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Runtime } from '../runtime.js';
 import { seededRuntime } from './fixtures.js';
 import { InMemoryGraphStore } from '../graph/store.js';
@@ -12,6 +12,7 @@ import {
   callGraph,
   changeHotspots,
   changeImpact,
+  coChangePairs,
   fileContext,
   fileDependencies,
   findReferences,
@@ -507,6 +508,86 @@ describe('changeHotspots', () => {
     } finally {
       rmSync(repo, { recursive: true, force: true });
     }
+  });
+});
+
+describe('coChangePairs', () => {
+  it('raises a ToolError without a repository root', async () => {
+    await expect(coChangePairs(await seededRuntime(), {})).rejects.toThrow(ToolError);
+    await expect(coChangePairs(await seededRuntime(), {})).rejects.toThrow(
+      'co_change_pairs reads git history',
+    );
+  });
+
+  it('turns a git failure into a ToolError', async () => {
+    const notRepo = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+    try {
+      const withRoot = { ...(await seededRuntime()), root: notRepo };
+      await expect(coChangePairs(withRoot, {})).rejects.toThrow(ToolError);
+      await expect(coChangePairs(withRoot, {})).rejects.toThrow('not inside a git repository');
+      await expect(coChangePairs(withRoot, { since: '-x' })).rejects.toThrow(
+        'invalid --since value',
+      );
+    } finally {
+      rmSync(notRepo, { recursive: true, force: true });
+    }
+  });
+
+  describe('with a git checkout', () => {
+    let repo: string;
+    let withRoot: Runtime;
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+        stdio: 'ignore',
+      });
+
+    beforeAll(async () => {
+      repo = mkdtempSync(path.join(tmpdir(), 'repolens-cochange-'));
+      git('init', '-q');
+      for (let i = 1; i <= 3; i++) {
+        for (const file of ['src/auth.ts', 'src/db.ts', 'scripts/seed.py']) {
+          mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+          writeFileSync(path.join(repo, file), `v${i}\n`);
+        }
+        git('add', '-A');
+        git('commit', '-m', `change ${i}`);
+      }
+      withRoot = { ...(await seededRuntime()), root: repo };
+    });
+
+    afterAll(() => {
+      rmSync(repo, { recursive: true, force: true });
+    });
+
+    it('reports files that change together without an import link', async () => {
+      const text = await coChangePairs(withRoot, {});
+      expect(text).toContain('Co-change pairs (2 of 2 pairs');
+      expect(text).toContain('scripts/seed.py <-> src/db.ts: 3 commits together');
+      expect(text).not.toContain('src/auth.ts <-> src/db.ts');
+      expect(text).toContain('1 pair with an import link left out.');
+    });
+
+    it('passes every option through', async () => {
+      const linked = await coChangePairs(withRoot, {
+        include_linked: true,
+        path: 'src/',
+        language: 'typescript',
+        min_together: 2,
+        min_coupling: 0.9,
+        limit: 1,
+        since: '1 year ago',
+        include_tests: true,
+      });
+      expect(linked).toContain('Co-change pairs since 1 year ago (1 of 3 pairs');
+      expect(linked).toContain('changed together in at least 2 commits with coupling >= 0.9');
+      expect(linked).toContain('scripts/seed.py <-> src/auth.ts');
+      expect(await coChangePairs(withRoot, { min_together: 4 })).toContain(
+        'No indexed files changed together in at least 4 commits',
+      );
+      expect(await coChangePairs(withRoot, { language: 'rust' })).toContain(
+        'No indexed files that match the filters',
+      );
+    });
   });
 });
 

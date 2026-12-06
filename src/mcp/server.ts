@@ -4,6 +4,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { MAX_CHANGED_FILES, MAX_TESTS_DEPTH } from '../affected-tests.js';
 import { MAX_DEPS_DEPTH } from '../deps.js';
+import { DEFAULT_MIN_COUPLING, DEFAULT_MIN_TOGETHER, MAX_COCHANGE_LIMIT } from '../cochange.js';
 import { MAX_HOTSPOT_LIMIT } from '../hotspots.js';
 import { MAX_HUB_LIMIT } from '../hubs.js';
 import { MAX_IMPACT_DEPTH } from '../impact.js';
@@ -15,6 +16,7 @@ import {
   affectedTests,
   callGraph,
   changeHotspots,
+  coChangePairs,
   changeImpact,
   fileContext,
   fileDependencies,
@@ -354,6 +356,68 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => changeHotspots(runtime, input)),
+  );
+
+  server.registerTool(
+    'co_change_pairs',
+    {
+      description:
+        'Finds pairs of indexed files that git usually changes in the same commits but that have no import link between them: candidates for hidden coupling (shared data formats, config, copy-pasted logic, conventions). Ranked by the number of shared commits, then by coupling (shared commits / commits that touched either file, Jaccard), at most 100. Commits that change more than 50 indexed files are ignored. Needs the server to be started with --root <path> or --watch <path> so it can read git history. Test files are not counted unless include_tests is set; pairs where one file imports the other are left out unless include_linked is set.',
+      inputSchema: {
+        since: z
+          .string()
+          .min(1)
+          .max(100)
+          .refine((value) => !value.startsWith('-'), 'must not start with "-"')
+          .optional()
+          .describe(
+            'Only commits newer than this, e.g. "6 months ago" or "2026-01-01"; default all',
+          ),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only report pairs with a file under this directory, e.g. "src/"'),
+        language: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only report pairs with a file in this language, e.g. "typescript"'),
+        include_tests: z
+          .boolean()
+          .optional()
+          .describe('Count test files and report pairs with them, default false'),
+        include_linked: z
+          .boolean()
+          .optional()
+          .describe(
+            'Also report pairs where one file imports the other, marked as such, default false',
+          ),
+        min_together: z
+          .number()
+          .int()
+          .min(2)
+          .optional()
+          .describe(
+            `Fewest commits a pair must share, at least 2, default ${DEFAULT_MIN_TOGETHER}`,
+          ),
+        min_coupling: z
+          .number()
+          .min(0)
+          .max(1)
+          .optional()
+          .describe(`Lowest coupling from 0 to 1, default ${DEFAULT_MIN_COUPLING}`),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_COCHANGE_LIMIT)
+          .optional()
+          .describe(`How many pairs to report, 1-${MAX_COCHANGE_LIMIT}, default 20`),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => coChangePairs(runtime, input)),
   );
 
   server.registerTool(
