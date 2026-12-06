@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.19.0](https://github.com/Ardit175/repolens/compare/repolens-v0.18.0...repolens-v0.19.0) (2026-12-06)
+
+
+### Features
+
+* add change hotspots from git history ([bbee714](https://github.com/Ardit175/repolens/commit/bbee714f9074b960e1fd4d59bc779fe32a86386e))
+* add co-change pairs from git history ([f22595d](https://github.com/Ardit175/repolens/commit/f22595d536de7358febbe6a3b6d03acc731921f8))
+* add repolens cochange ([82b6752](https://github.com/Ardit175/repolens/commit/82b6752eed6fddc03b0873d3c3b378c100ade2b8))
+* add repolens hotspots and serve --root ([3abd4c7](https://github.com/Ardit175/repolens/commit/3abd4c7ca2b61bc00c372f56679c1cb62a2d2187))
+* add the change_hotspots MCP tool ([9d95952](https://github.com/Ardit175/repolens/commit/9d95952b80c3a83814a9c5c8ae6cd71b5fde860f))
+* add the co_change_pairs MCP tool ([e8a2bde](https://github.com/Ardit175/repolens/commit/e8a2bde6fb1788068e66de9f7cd992b377379b04))
+* find files that change together without an import link ([0c68dba](https://github.com/Ardit175/repolens/commit/0c68dba1e194128ce76454ef31fe3edb250696c1))
+* rank files by git churn weighted by their importers ([4333aa8](https://github.com/Ardit175/repolens/commit/4333aa843962ae4a725a1d277122b8c89c0f1ec0))
+* read the files each commit changed from git history ([31c263c](https://github.com/Ardit175/repolens/commit/31c263c0e8790411eab152442dc38f05710c39c8))
+
 ## [0.18.0](https://github.com/Ardit175/repolens/compare/repolens-v0.17.0...repolens-v0.18.0) (2026-12-03)
 
 
