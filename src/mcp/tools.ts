@@ -13,7 +13,8 @@ import type { Runtime } from '../runtime.js';
 import { describeMatch, searchIndex, type SearchMode } from '../search.js';
 import { formatIndexStatus, getIndexStatus } from '../status.js';
 import { formatSymbolOutline, getSymbolOutline } from '../outline.js';
-import { fileChurn, GitError } from '../git.js';
+import { commitFiles, fileChurn, GitError } from '../git.js';
+import { formatCoChangePairs, getCoChangePairs } from '../cochange.js';
 import { formatChangeHotspots, getChangeHotspots } from '../hotspots.js';
 import { formatHubFiles, getHubFiles } from '../hubs.js';
 import { findDuplicateCode, formatDuplicateCode } from '../duplicates.js';
@@ -505,6 +506,50 @@ export async function changeHotspots(
       ...(input.limit === undefined ? {} : { limit: input.limit }),
     });
     return formatChangeHotspots(result);
+  } catch (error) {
+    if (error instanceof GitError) throw new ToolError(error.message);
+    throw error;
+  }
+}
+
+export interface CoChangePairsToolInput {
+  since?: string | undefined;
+  path?: string | undefined;
+  language?: string | undefined;
+  include_tests?: boolean | undefined;
+  include_linked?: boolean | undefined;
+  min_together?: number | undefined;
+  min_coupling?: number | undefined;
+  limit?: number | undefined;
+}
+
+/** Indexed files git usually changes in the same commits although neither imports the other. */
+export async function coChangePairs(
+  runtime: Runtime,
+  input: CoChangePairsToolInput,
+): Promise<string> {
+  if (runtime.root === undefined) {
+    throw new ToolError(
+      'co_change_pairs reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+  }
+  try {
+    const commits = await commitFiles(
+      runtime.root,
+      input.since === undefined ? {} : { since: input.since },
+    );
+    const result = await getCoChangePairs(runtime.store, runtime.graph, {
+      commits,
+      ...(input.since === undefined ? {} : { since: input.since }),
+      ...(input.path === undefined ? {} : { pathPrefix: input.path }),
+      ...(input.language === undefined ? {} : { language: input.language }),
+      ...(input.include_tests === undefined ? {} : { includeTests: input.include_tests }),
+      ...(input.include_linked === undefined ? {} : { includeLinked: input.include_linked }),
+      ...(input.min_together === undefined ? {} : { minTogether: input.min_together }),
+      ...(input.min_coupling === undefined ? {} : { minCoupling: input.min_coupling }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    });
+    return formatCoChangePairs(result);
   } catch (error) {
     if (error instanceof GitError) throw new ToolError(error.message);
     throw error;

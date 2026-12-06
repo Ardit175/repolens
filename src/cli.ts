@@ -37,7 +37,14 @@ import {
   getChangeImpact,
   MAX_IMPACT_DEPTH,
 } from './impact.js';
-import { changedFiles, fileChurn, type ChurnOptions, type FileChurn } from './git.js';
+import { changedFiles, commitFiles, fileChurn, type ChurnOptions, type FileChurn } from './git.js';
+import {
+  DEFAULT_MIN_COUPLING,
+  DEFAULT_MIN_TOGETHER,
+  formatCoChangePairs,
+  getCoChangePairs,
+  MAX_COCHANGE_LIMIT,
+} from './cochange.js';
 import { indexRepository, type IndexStats } from './indexer.js';
 import { detectLanguage, hasKnownExtension } from './language.js';
 import { buildMapData } from './map/build.js';
@@ -158,6 +165,13 @@ function parseLimitUpTo(max: number): (value: string) => number {
 
 const parseHubLimit = parseLimitUpTo(MAX_HUB_LIMIT);
 const parseHotspotLimit = parseLimitUpTo(MAX_HOTSPOT_LIMIT);
+const parseCoChangeLimit = parseLimitUpTo(MAX_COCHANGE_LIMIT);
+
+function parseMinTogether(value: string): number {
+  const count = parsePositiveInt(value);
+  if (count < 2) throw new InvalidArgumentError('must be at least 2.');
+  return count;
+}
 
 function parseSimilarLimit(value: string): number {
   const limit = parsePositiveInt(value);
@@ -510,7 +524,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       .option('--watch <path>', 'index this directory first and keep the index fresh while serving')
       .option(
         '--root <path>',
-        'repository checkout the index was built from, used by change_hotspots',
+        'repository checkout the index was built from, used by change_hotspots and co_change_pairs',
       ),
   ).action(async (options: { watch?: string; root?: string; index?: string }) => {
     try {
@@ -916,6 +930,80 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         });
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatChangeHotspots(result)) + '\n',
+        );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('cochange')
+      .description(
+        'Find files that git usually changes in the same commits but that have no import link between them',
+      )
+      .option('--root <path>', 'indexed repository root', '.')
+      .option('--since <date>', 'only commits newer than this, e.g. "6 months ago" or 2026-01-01')
+      .option(
+        '--path <prefix>',
+        'only report pairs with a file under this directory prefix, e.g. src/',
+      )
+      .option(
+        '--language <lang>',
+        'only report pairs with a file in this language, e.g. typescript',
+      )
+      .option('--include-tests', 'count test files and report pairs with them')
+      .option('--include-linked', 'also report pairs where one file imports the other')
+      .option(
+        '--min-together <n>',
+        `fewest commits a pair must share, at least 2 (default ${DEFAULT_MIN_TOGETHER})`,
+        parseMinTogether,
+      )
+      .option(
+        '--min-coupling <x>',
+        `lowest coupling from 0 to 1 (default ${DEFAULT_MIN_COUPLING})`,
+        parseMinScore,
+      )
+      .option(
+        '--limit <n>',
+        `how many pairs to report, 1-${MAX_COCHANGE_LIMIT}`,
+        parseCoChangeLimit,
+      )
+      .option('--json', 'print the pairs as JSON'),
+  ).action(
+    async (options: {
+      root: string;
+      since?: string;
+      path?: string;
+      language?: string;
+      includeTests?: boolean;
+      includeLinked?: boolean;
+      minTogether?: number;
+      minCoupling?: number;
+      limit?: number;
+      json?: boolean;
+      index?: string;
+    }) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const commits = await commitFiles(
+          options.root,
+          options.since === undefined ? {} : { since: options.since },
+        );
+        const result = await getCoChangePairs(store, graph, {
+          commits,
+          ...(options.since === undefined ? {} : { since: options.since }),
+          ...(options.path === undefined ? {} : { pathPrefix: options.path }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(options.includeTests === true ? { includeTests: true } : {}),
+          ...(options.includeLinked === true ? { includeLinked: true } : {}),
+          ...(options.minTogether === undefined ? {} : { minTogether: options.minTogether }),
+          ...(options.minCoupling === undefined ? {} : { minCoupling: options.minCoupling }),
+          ...(options.limit === undefined ? {} : { limit: options.limit }),
+        });
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatCoChangePairs(result)) + '\n',
         );
       } catch (error) {
         fail(io, error);

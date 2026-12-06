@@ -34,7 +34,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the eighteen tools with schemas', async () => {
+  it('identifies itself and advertises the nineteen tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -42,6 +42,7 @@ describe('repolens MCP server', () => {
       'call_graph',
       'change_hotspots',
       'change_impact',
+      'co_change_pairs',
       'duplicate_code',
       'file_context',
       'file_dependencies',
@@ -359,6 +360,92 @@ describe('repolens MCP server', () => {
         await client.close();
         await connect(false, notRepo);
         const result = await call('change_hotspots', {});
+        expect(result.isError).toBe(true);
+        expect(result.text).toContain('is not inside a git repository');
+      } finally {
+        rmSync(notRepo, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('co_change_pairs needs the repository checkout and validates its input', async () => {
+    const missing = await call('co_change_pairs', {});
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toBe(
+      'co_change_pairs reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+    for (const bad of [
+      { since: '-x' },
+      { since: '' },
+      { min_together: 1 },
+      { min_together: 2.5 },
+      { min_coupling: 2 },
+      { min_coupling: -0.1 },
+      { limit: 0 },
+      { limit: 101 },
+      { path: '' },
+      { language: '' },
+      { include_tests: 'yes' },
+      { include_linked: 'yes' },
+    ]) {
+      expect((await call('co_change_pairs', bad)).isError).toBe(true);
+    }
+  });
+
+  describe('co_change_pairs with a git checkout', () => {
+    let repo: string;
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+        stdio: 'ignore',
+      });
+
+    beforeEach(async () => {
+      repo = mkdtempSync(path.join(tmpdir(), 'repolens-cochange-'));
+      git('init', '-q');
+      for (let i = 1; i <= 3; i++) {
+        for (const file of ['src/db.ts', 'scripts/seed.py']) {
+          mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+          writeFileSync(path.join(repo, file), `v${i}\n`);
+        }
+        git('add', '-A');
+        git('commit', '-m', `change ${i}`);
+      }
+      await client.close();
+      await connect(false, repo);
+    });
+
+    afterEach(() => {
+      rmSync(repo, { recursive: true, force: true });
+    });
+
+    it('lists files that change together without an import link', async () => {
+      const { isError, text } = await call('co_change_pairs', {});
+      expect(isError).toBe(false);
+      expect(text).toContain('Co-change pairs (1 of 1 pair');
+      expect(text).toContain(
+        'scripts/seed.py <-> src/db.ts: 3 commits together (a 3, b 3), coupling 1',
+      );
+    });
+
+    it('applies the filters', async () => {
+      const none = await call('co_change_pairs', { min_together: 4, since: '1 year ago' });
+      expect(none.isError).toBe(false);
+      expect(none.text).toContain('No indexed files changed together in at least 4 commits');
+      const found = await call('co_change_pairs', {
+        path: 'src/',
+        language: 'python',
+        min_coupling: 1,
+        limit: 1,
+      });
+      expect(found.text).toContain('scripts/seed.py <-> src/db.ts');
+    });
+
+    it('returns git failures as tool errors', async () => {
+      const notRepo = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+      try {
+        await client.close();
+        await connect(false, notRepo);
+        const result = await call('co_change_pairs', {});
         expect(result.isError).toBe(true);
         expect(result.text).toContain('is not inside a git repository');
       } finally {
