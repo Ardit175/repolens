@@ -129,12 +129,16 @@ export function parseNumstatLog(output: string): FileChurn[] {
 }
 
 /**
- * How often each file under `root` changed in git history, sorted by path. Merge commits are
- * skipped and renames are not followed (`--no-renames`), so a moved file counts under its new path
- * from the move on and its old path keeps the history up to it, with the move itself counted as a
- * deletion there. Files outside `root` are left out. A repository without commits gives `[]`.
+ * Runs `git log` for the shared history window of `fileChurn` and `commitFiles`: non-merge commits
+ * without rename detection, files relative to `root`, newest first. Returns '' for a repository
+ * without commits.
  */
-export async function fileChurn(root: string, options: ChurnOptions = {}): Promise<FileChurn[]> {
+async function historyLog(
+  root: string,
+  options: ChurnOptions,
+  listing: string,
+  format: string,
+): Promise<string> {
   const { since } = options;
   if (since !== undefined && (since.trim() === '' || since.startsWith('-'))) {
     throw new GitError(`invalid --since value "${since}"`);
@@ -144,20 +148,72 @@ export async function fileChurn(root: string, options: ChurnOptions = {}): Promi
   } catch {
     throw new GitError(`${root} is not inside a git repository`);
   }
-  if (!(await hasCommits(root))) return [];
+  if (!(await hasCommits(root))) return '';
   const requested = options.maxCommits ?? DEFAULT_MAX_CHURN_COMMITS;
   const maxCommits = Number.isFinite(requested) ? Math.max(Math.floor(requested), 1) : 1;
   const args = [
     'log',
     '--no-merges',
     '--no-renames',
-    '--numstat',
+    listing,
     '--relative',
     '-z',
-    '--format=%x01%H %cI',
+    `--format=${format}`,
     `--max-count=${maxCommits}`,
   ];
   if (since !== undefined) args.push(`--since=${since}`);
   args.push('--', '.');
-  return parseNumstatLog(await git(root, args));
+  return git(root, args);
+}
+
+/**
+ * How often each file under `root` changed in git history, sorted by path. Merge commits are
+ * skipped and renames are not followed (`--no-renames`), so a moved file counts under its new path
+ * from the move on and its old path keeps the history up to it, with the move itself counted as a
+ * deletion there. Files outside `root` are left out. A repository without commits gives `[]`.
+ */
+export async function fileChurn(root: string, options: ChurnOptions = {}): Promise<FileChurn[]> {
+  return parseNumstatLog(await historyLog(root, options, '--numstat', '%x01%H %cI'));
+}
+
+/** One non-merge commit and the files it changed. */
+export interface CommitFiles {
+  hash: string;
+  /** Committer date, ISO 8601 strict. */
+  date: string;
+  /** Changed paths relative to root, posix separators, deduplicated, sorted with compare. */
+  files: string[];
+}
+
+/**
+ * Reads commits from `git log --name-only -z` output whose commits start with `COMMIT_MARKER`,
+ * the commit hash, a space and the committer date, followed by NUL-separated paths. The commit
+ * order of the output (newest first) is kept. A commit without files is kept with `files: []`.
+ */
+export function parseNameOnlyLog(output: string): CommitFiles[] {
+  return output
+    .split(COMMIT_MARKER)
+    .slice(1)
+    .map((block) => {
+      const [header = '', ...names] = block.split('\0');
+      const space = header.indexOf(' ');
+      if (names[0] !== undefined) names[0] = names[0].replace(/^\n/, '');
+      const files = names.filter((name) => name !== '').map((name) => name.replaceAll('\\', '/'));
+      return {
+        hash: header.slice(0, space),
+        date: header.slice(space + 1),
+        files: [...new Set(files)].sort(compare),
+      };
+    });
+}
+
+/**
+ * The files each non-merge commit changed under `root`, newest commit first, with the same
+ * history window, rename handling and errors as `fileChurn`. A repository without commits gives `[]`.
+ */
+export async function commitFiles(
+  root: string,
+  options: ChurnOptions = {},
+): Promise<CommitFiles[]> {
+  return parseNameOnlyLog(await historyLog(root, options, '--name-only', '%x01%H %cI'));
 }

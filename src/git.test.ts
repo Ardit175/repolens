@@ -3,7 +3,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { changedFiles, fileChurn, GitError, parseNumstatLog } from './git.js';
+import {
+  changedFiles,
+  commitFiles,
+  fileChurn,
+  GitError,
+  parseNameOnlyLog,
+  parseNumstatLog,
+} from './git.js';
 
 let repo: string;
 
@@ -369,6 +376,134 @@ describe('fileChurn', () => {
     const plain = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
     try {
       await expect(fileChurn(plain)).rejects.toThrow(
+        new GitError(`${plain} is not inside a git repository`),
+      );
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('parseNameOnlyLog', () => {
+  it('returns nothing for empty output', () => {
+    expect(parseNameOnlyLog('')).toEqual([]);
+  });
+
+  it('reads several commits newest first, with sorted and deduplicated files', () => {
+    const output =
+      marker('h2', '2026-02-01T10:00:00+00:00') +
+      ['b.ts', 'a.ts', 'b.ts'].join('\0') +
+      '\0' +
+      marker('h1', '2026-01-01T10:00:00+00:00').slice(0, -1) +
+      'c.ts\0';
+    expect(parseNameOnlyLog(output)).toEqual([
+      { hash: 'h2', date: '2026-02-01T10:00:00+00:00', files: ['a.ts', 'b.ts'] },
+      { hash: 'h1', date: '2026-01-01T10:00:00+00:00', files: ['c.ts'] },
+    ]);
+  });
+
+  it('drops the newline before the first name and keeps spaces and unicode', () => {
+    const output =
+      marker('h1', '2026-01-01T00:00:00+00:00') + ['my file.ts', 'img/é.png'].join('\0');
+    expect(parseNameOnlyLog(output)[0]!.files).toEqual(['img/é.png', 'my file.ts']);
+  });
+
+  it('keeps a commit without files', () => {
+    const output =
+      marker('h2', '2026-02-01T00:00:00+00:00') +
+      marker('h1', '2026-01-01T00:00:00+00:00').slice(0, -1) +
+      'a.ts\0';
+    expect(parseNameOnlyLog(output)).toEqual([
+      { hash: 'h2', date: '2026-02-01T00:00:00+00:00', files: [] },
+      { hash: 'h1', date: '2026-01-01T00:00:00+00:00', files: ['a.ts'] },
+    ]);
+  });
+
+  it('turns backslashes into forward slashes', () => {
+    const output = marker('h1', '2026-01-01T00:00:00+00:00') + 'src\\a.ts\0';
+    expect(parseNameOnlyLog(output)[0]!.files).toEqual(['src/a.ts']);
+  });
+});
+
+describe('commitFiles', () => {
+  it('lists the files of each commit, newest first', async () => {
+    write('b.ts');
+    write('a.ts');
+    commitAll('init');
+    write('src/c.ts');
+    write('a.ts', 'y');
+    commitAll('second');
+    const commits = await commitFiles(repo);
+    expect(commits.map((c) => c.files)).toEqual([
+      ['a.ts', 'src/c.ts'],
+      ['a.ts', 'b.ts'],
+    ]);
+    expect(commits[0]!.hash).toMatch(/^[0-9a-f]{40}$/);
+    expect(commits[0]!.date).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/);
+  });
+
+  it('skips merge commits', async () => {
+    write('a.ts');
+    commitAll('init');
+    git('checkout', '-b', 'feature');
+    write('b.ts');
+    commitAll('feature');
+    git('checkout', 'main');
+    write('a.ts', 'y');
+    commitAll('main');
+    git('merge', '--no-ff', '-m', 'merge feature', 'feature');
+    const commits = await commitFiles(repo);
+    expect(commits.map((c) => c.files).sort()).toEqual([['a.ts'], ['a.ts'], ['b.ts']]);
+  });
+
+  it('lists a renamed file under its old and its new path', async () => {
+    write('old.ts', 'export const value = 1;\n');
+    commitAll('init');
+    git('mv', 'old.ts', 'new.ts');
+    commitAll('rename');
+    expect((await commitFiles(repo))[0]!.files).toEqual(['new.ts', 'old.ts']);
+  });
+
+  it('reports paths relative to a subdirectory root', async () => {
+    write('pkg/a.ts');
+    write('other/b.ts');
+    commitAll('init');
+    write('other/b.ts', 'y');
+    commitAll('only other');
+    const commits = await commitFiles(path.join(repo, 'pkg'));
+    expect(commits.map((c) => c.files)).toEqual([['a.ts']]);
+  });
+
+  it('honours since and maxCommits', async () => {
+    write('old.ts');
+    commitAllAt('old', '2020-01-01T12:00:00Z');
+    write('new.ts');
+    commitAll('new');
+    expect((await commitFiles(repo, { since: '2021-01-01' })).map((c) => c.files)).toEqual([
+      ['new.ts'],
+    ]);
+    expect(await commitFiles(repo, { maxCommits: 0 })).toHaveLength(1);
+    expect(await commitFiles(repo)).toHaveLength(2);
+  });
+
+  it('returns nothing for a repository without commits', async () => {
+    write('a.ts');
+    expect(await commitFiles(repo)).toEqual([]);
+  });
+
+  it('rejects an empty since and one that starts with a dash', async () => {
+    write('a.ts');
+    commitAll('init');
+    await expect(commitFiles(repo, { since: '-x' })).rejects.toThrow(
+      new GitError('invalid --since value "-x"'),
+    );
+    await expect(commitFiles(repo, { since: ' ' })).rejects.toBeInstanceOf(GitError);
+  });
+
+  it('throws a GitError outside a repository', async () => {
+    const plain = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+    try {
+      await expect(commitFiles(plain)).rejects.toThrow(
         new GitError(`${plain} is not inside a git repository`),
       );
     } finally {
