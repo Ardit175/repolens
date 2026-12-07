@@ -276,6 +276,7 @@
 ## Changelog
 
 ## Unreleased
+- 2026-12-07: M14 file experts: the `file_experts` MCP tool and `repolens experts` show who wrote and maintains a file or directory, from git history (commit share, bus factor, single-author files). CI, the weekly Security workflow and `npm run check` run `npm audit --omit=dev --audit-level=high`.
 - 2026-10-27: M8: Go chunking (functions, methods with receiver parent, structs, interfaces, types) and Go imports and calls in the symbol graph.
 - 2026-10-25: M8 finished: Java chunking (classes, records, interfaces, enums, methods, constructors) and Java imports and calls in the symbol graph.
 - 2026-10-24: M7 start: `repolens bench` (index time, search latency, Recall@k, MRR) and a docs/ folder covering configuration, providers, MCP tools and benchmark method.
