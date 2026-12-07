@@ -32,7 +32,7 @@ Answer:
 - [x] Release workflow (release-please); cut v0.1.0 by merging its release PR when M1 is released
 - [x] docker-compose.yml for Qdrant
 - [x] Benchmark script (`repolens bench`, docs/benchmarks.md). The MCP contract test exists in src/mcp/server.test.ts and src/mcp/stdio.test.ts; fixture repos exist in test/fixtures
-- [ ] Review: no dependency vulnerability scan. `.github/workflows/ci.yml` and `security.yml` run lint, tests, gitleaks and CodeQL, but nothing runs `npm audit --omit=dev --audit-level=high` on the lockfile, so a vulnerable transitive package only shows up if Dependabot opens a PR. Add the audit as a CI step and to the weekly `security.yml` schedule.
+- [x] Dependency vulnerability scan: CI, the weekly Security workflow and `npm run check` run `npm audit --omit=dev --audit-level=high`
 
 ### M1 Scaffold
 - [x] TypeScript project on Node 22 (ESM, strict), package `@ardit175/repolens` with a `repolens` bin, ESLint, Prettier, Vitest with coverage
@@ -129,3 +129,4 @@ Answer:
 ### M14 History
 - [x] Churn hotspots: the `change_hotspots` MCP tool and `repolens hotspots [--root] [--since] [--path] [--language] [--include-tests] [--limit] [--json]` rank indexed files by non-merge commits × (direct importers + 1), with lines changed and last change date, from `git log --numstat` (`fileChurn` in `src/git.ts`, newest 5000 commits, renames not followed). The MCP tool reads git from the checkout given by `serve --root <path>` or `serve --watch <path>` and returns an error result without one
 - [x] Co-change pairs: the `co_change_pairs` MCP tool and `repolens cochange [--root] [--since] [--path] [--language] [--include-tests] [--include-linked] [--min-together] [--min-coupling] [--limit] [--json]` list pairs of indexed files that changed together in at least 3 non-merge commits with coupling (shared commits / commits touching either, Jaccard) of at least 0.5 and no direct import link between them, as hidden coupling candidates (`commitFiles` in `src/git.ts`, newest 5000 commits, renames not followed, commits touching more than 50 indexed files skipped, test files left out by default)
+- [x] File experts: the `file_experts` MCP tool and `repolens experts [path] [--root] [--since] [--language] [--include-tests] [--limit] [--json]` rank the authors of an indexed file or directory by non-merge commits that touched it, then lines changed, with commit share, lines, first and last change, bus factor and the count of single-author files (`authorCommits` in `src/git.ts`, newest 5000 commits, renames not followed, commits touching more than 50 indexed files skipped, test files left out by default, names from `.mailmap`, emails never read)

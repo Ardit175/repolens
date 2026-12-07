@@ -37,7 +37,15 @@ import {
   getChangeImpact,
   MAX_IMPACT_DEPTH,
 } from './impact.js';
-import { changedFiles, commitFiles, fileChurn, type ChurnOptions, type FileChurn } from './git.js';
+import {
+  authorCommits,
+  changedFiles,
+  commitFiles,
+  fileChurn,
+  type ChurnOptions,
+  type FileChurn,
+} from './git.js';
+import { formatFileExperts, getFileExperts, MAX_EXPERTS_LIMIT } from './experts.js';
 import {
   DEFAULT_MIN_COUPLING,
   DEFAULT_MIN_TOGETHER,
@@ -166,6 +174,7 @@ function parseLimitUpTo(max: number): (value: string) => number {
 const parseHubLimit = parseLimitUpTo(MAX_HUB_LIMIT);
 const parseHotspotLimit = parseLimitUpTo(MAX_HOTSPOT_LIMIT);
 const parseCoChangeLimit = parseLimitUpTo(MAX_COCHANGE_LIMIT);
+const parseExpertsLimit = parseLimitUpTo(MAX_EXPERTS_LIMIT);
 
 function parseMinTogether(value: string): number {
   const count = parsePositiveInt(value);
@@ -524,7 +533,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       .option('--watch <path>', 'index this directory first and keep the index fresh while serving')
       .option(
         '--root <path>',
-        'repository checkout the index was built from, used by change_hotspots and co_change_pairs',
+        'repository checkout the index was built from, used by change_hotspots, co_change_pairs and file_experts',
       ),
   ).action(async (options: { watch?: string; root?: string; index?: string }) => {
     try {
@@ -1005,6 +1014,60 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatCoChangePairs(result)) + '\n',
         );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('experts')
+      .description(
+        'Show who wrote and maintains a file or directory, ranked by commits from git history',
+      )
+      .argument(
+        '[path]',
+        'indexed file or directory, e.g. src/auth.ts or src/; default the whole index',
+      )
+      .option('--root <path>', 'indexed repository root', '.')
+      .option('--since <date>', 'only commits newer than this, e.g. "6 months ago" or 2026-01-01')
+      .option('--language <lang>', 'only count files in this language, e.g. typescript')
+      .option('--include-tests', 'count test files too')
+      .option(
+        '--limit <n>',
+        `how many authors to report, 1-${MAX_EXPERTS_LIMIT}`,
+        parseExpertsLimit,
+      )
+      .option('--json', 'print the experts as JSON'),
+  ).action(
+    async (
+      path: string | undefined,
+      options: {
+        root: string;
+        since?: string;
+        language?: string;
+        includeTests?: boolean;
+        limit?: number;
+        json?: boolean;
+        index?: string;
+      },
+    ) => {
+      try {
+        const { store } = deps.createRuntime(options.index);
+        const commits = await authorCommits(
+          options.root,
+          options.since === undefined ? {} : { since: options.since },
+        );
+        const result = await getFileExperts(store, {
+          commits,
+          ...(options.since === undefined ? {} : { since: options.since }),
+          ...(path === undefined ? {} : { path }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(options.includeTests === true ? { includeTests: true } : {}),
+          ...(options.limit === undefined ? {} : { limit: options.limit }),
+        });
+        io.out((options.json ? JSON.stringify(result, null, 2) : formatFileExperts(result)) + '\n');
       } catch (error) {
         fail(io, error);
       }

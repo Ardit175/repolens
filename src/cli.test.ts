@@ -1149,6 +1149,109 @@ describe('repolens index, search and doctor with a store', () => {
     });
   });
 
+  describe('experts', () => {
+    const commit = (author: string, message: string, files: string[]) => {
+      for (const file of files) write(file, `${message}\n`);
+      const git = (...args: string[]) =>
+        execFileSync(
+          'git',
+          ['-C', dir, '-c', `user.name=${author}`, '-c', `user.email=${author}@t`, ...args],
+          { stdio: 'ignore' },
+        );
+      git('add', '-A');
+      git('commit', '-m', message);
+    };
+
+    /** Alice changes both files twice, Bob changes a.ts once. */
+    async function indexedRepo() {
+      const { deps } = memory();
+      execFileSync('git', ['-C', dir, 'init', '-q']);
+      write('src/a.ts', 'export function a() { return 1; }\n');
+      write('lib/c.py', 'def other():\n    return 1\n');
+      await runWith(deps, 'index', dir);
+      out = '';
+      commit('Alice', 'one', ['src/a.ts', 'lib/c.py']);
+      commit('Alice', 'two', ['src/a.ts', 'lib/c.py']);
+      commit('Bob', 'three', ['src/a.ts']);
+      return deps;
+    }
+
+    it('lists who maintains the index, a directory or a file', async () => {
+      const deps = await indexedRepo();
+      await runWith(deps, 'experts', '--root', dir, '--since', '1 year ago');
+      expect(out).toContain('Experts for . (directory, 3 commits since 1 year ago, bus factor 1):');
+      expect(out).toMatch(/Alice: 2 commits \(67%\), 2 files, /);
+      expect(out).toMatch(/Bob: 1 commit \(33%\), 1 file, /);
+      expect(process.exitCode).toBeUndefined();
+      out = '';
+      await runWith(deps, 'experts', 'src/a.ts', '--root', dir);
+      expect(out).toContain('Experts for src/a.ts (file, 3 commits, bus factor 1):');
+    });
+
+    it('--json passes the filters through and defaults the root', async () => {
+      const deps = await indexedRepo();
+      const cwd = process.cwd();
+      process.chdir(dir);
+      try {
+        await runWith(
+          deps,
+          'experts',
+          'src/',
+          '--json',
+          '--include-tests',
+          '--language',
+          'typescript',
+          '--limit',
+          '1',
+        );
+      } finally {
+        process.chdir(cwd);
+      }
+      const result = JSON.parse(out) as {
+        path: string;
+        scope: string;
+        experts: { author: string; commits: number }[];
+        total: number;
+        testsCounted: boolean;
+        filtered: boolean;
+      };
+      expect(result).toMatchObject({
+        path: 'src/',
+        scope: 'directory',
+        total: 2,
+        testsCounted: true,
+        filtered: true,
+      });
+      expect(result.experts).toMatchObject([{ author: 'Alice', commits: 2 }]);
+    });
+
+    it('reports an unknown path and exits 1', async () => {
+      const deps = await indexedRepo();
+      await runWith(deps, 'experts', 'nope/', '--root', dir);
+      expect(err).toBe('error: nope/ is not an indexed file or directory\n');
+      expect(out).toBe('');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('reports a git failure and exits 1', async () => {
+      const { deps } = memory();
+      await runWith(deps, 'experts', '--root', dir);
+      expect(err).toBe(`error: ${dir} is not inside a git repository\n`);
+      expect(process.exitCode).toBe(1);
+    });
+
+    it.each([
+      [['--limit', '0'], /positive integer/],
+      [['--limit', '51'], /at most 50/],
+    ])('rejects %j', async (args, message) => {
+      await run('experts', ...args);
+      expect(err).toContain('error:');
+      expect(err).toMatch(message);
+      expect(process.exitCode).toBe(1);
+      process.exitCode = undefined;
+    });
+  });
+
   it('serve --root gives the served runtime the checkout, and --watch does when --root is absent', async () => {
     const { deps } = memory();
     const seen: (Runtime | undefined)[] = [];
@@ -1470,6 +1573,7 @@ describe('repolens index, search and doctor with a store', () => {
       ['hubs', () => ['hubs']],
       ['hotspots', () => ['hotspots']],
       ['cochange', () => ['cochange']],
+      ['experts', () => ['experts']],
       ['similar', () => ['similar', 'a.ts']],
       ['duplicates', () => ['duplicates']],
       ['outline', () => ['outline']],

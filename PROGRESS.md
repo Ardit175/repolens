@@ -253,3 +253,9 @@ One entry per scheduled run, newest last.
 - Next: merge the release PR for M14, then plan the next milestone. The M3 smoke test and the M7 items are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN).
 - Design decision: coupling is shared commits divided by commits that changed either file (Jaccard), not by the commits of the less busy file. With the second formula a file changed twice, both times next to a file that changes every day, looks fully coupled, which is noise. Commits that touch more than 50 files are skipped from every count, so one formatting run cannot make the whole codebase look coupled.
 - LinkedIn: repolens can now point out files that always change together even though the code never links them, which is often where a hidden dependency lives.
+
+## 2026-12-07 M14 File experts and dependency audit
+- Built: the `file_experts` MCP tool and `repolens experts`, which rank who wrote and maintains an indexed file or directory from non-merge commits, then lines changed, with each author's share of commits, lines, first and last change, the bus factor and how many changed files have a single author. Also `npm audit --omit=dev --audit-level=high` in CI, in the weekly Security workflow and in `npm run check`; the lockfile was updated so the audit passes (body-parser, cross-spawn, fast-uri and hono had advisories).
+- Next: the remaining items are blocked on Needs Ardit (the Azure network policy and the npm token), plus the README demo GIF; otherwise, more history tools.
+- Design decision: ownership counts commits instead of lines, because one large generated or reformatting commit should not make someone the owner, and lines only break ties. Author names come from `.mailmap` and emails are never read, so no personal address reaches the model.
+- LinkedIn: repolens can now tell an AI assistant who knows a part of the codebase best, using only git history.

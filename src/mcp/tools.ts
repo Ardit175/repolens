@@ -13,8 +13,9 @@ import type { Runtime } from '../runtime.js';
 import { describeMatch, searchIndex, type SearchMode } from '../search.js';
 import { formatIndexStatus, getIndexStatus } from '../status.js';
 import { formatSymbolOutline, getSymbolOutline } from '../outline.js';
-import { commitFiles, fileChurn, GitError } from '../git.js';
+import { authorCommits, commitFiles, fileChurn, GitError } from '../git.js';
 import { formatCoChangePairs, getCoChangePairs } from '../cochange.js';
+import { formatFileExperts, getFileExperts } from '../experts.js';
 import { formatChangeHotspots, getChangeHotspots } from '../hotspots.js';
 import { formatHubFiles, getHubFiles } from '../hubs.js';
 import { findDuplicateCode, formatDuplicateCode } from '../duplicates.js';
@@ -552,6 +553,43 @@ export async function coChangePairs(
     return formatCoChangePairs(result);
   } catch (error) {
     if (error instanceof GitError) throw new ToolError(error.message);
+    throw error;
+  }
+}
+
+export interface FileExpertsToolInput {
+  path?: string | undefined;
+  since?: string | undefined;
+  language?: string | undefined;
+  include_tests?: boolean | undefined;
+  limit?: number | undefined;
+}
+
+/** Who wrote and maintains an indexed file or directory, from git history. */
+export async function fileExperts(runtime: Runtime, input: FileExpertsToolInput): Promise<string> {
+  if (runtime.root === undefined) {
+    throw new ToolError(
+      'file_experts reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+  }
+  try {
+    const commits = await authorCommits(
+      runtime.root,
+      input.since === undefined ? {} : { since: input.since },
+    );
+    const result = await getFileExperts(runtime.store, {
+      commits,
+      ...(input.since === undefined ? {} : { since: input.since }),
+      ...(input.path === undefined ? {} : { path: input.path }),
+      ...(input.language === undefined ? {} : { language: input.language }),
+      ...(input.include_tests === undefined ? {} : { includeTests: input.include_tests }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    });
+    return formatFileExperts(result);
+  } catch (error) {
+    if (error instanceof GitError || error instanceof UnknownFileError) {
+      throw new ToolError(error.message);
+    }
     throw error;
   }
 }

@@ -34,7 +34,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the nineteen tools with schemas', async () => {
+  it('identifies itself and advertises the twenty tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -46,6 +46,7 @@ describe('repolens MCP server', () => {
       'duplicate_code',
       'file_context',
       'file_dependencies',
+      'file_experts',
       'find_references',
       'get_symbol',
       'hub_files',
@@ -446,6 +447,93 @@ describe('repolens MCP server', () => {
         await client.close();
         await connect(false, notRepo);
         const result = await call('co_change_pairs', {});
+        expect(result.isError).toBe(true);
+        expect(result.text).toContain('is not inside a git repository');
+      } finally {
+        rmSync(notRepo, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('file_experts needs the repository checkout and validates its input', async () => {
+    const missing = await call('file_experts', {});
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toBe(
+      'file_experts reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+    for (const bad of [
+      { since: '-x' },
+      { since: '' },
+      { limit: 0 },
+      { limit: 51 },
+      { limit: 1.5 },
+      { path: '' },
+      { language: '' },
+      { include_tests: 'yes' },
+    ]) {
+      expect((await call('file_experts', bad)).isError).toBe(true);
+    }
+  });
+
+  describe('file_experts with a git checkout', () => {
+    let repo: string;
+    const commit = (author: string, message: string, files: string[]) => {
+      for (const file of files) {
+        mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+        writeFileSync(path.join(repo, file), `${message}\n`);
+      }
+      const git = (...args: string[]) =>
+        execFileSync(
+          'git',
+          ['-C', repo, '-c', `user.name=${author}`, '-c', `user.email=${author}@t`, ...args],
+          { stdio: 'ignore' },
+        );
+      git('add', '-A');
+      git('commit', '-m', message);
+    };
+
+    beforeEach(async () => {
+      repo = mkdtempSync(path.join(tmpdir(), 'repolens-experts-'));
+      execFileSync('git', ['-C', repo, 'init', '-q']);
+      commit('Alice', 'one', ['src/db.ts', 'scripts/seed.py']);
+      commit('Alice', 'two', ['src/db.ts']);
+      commit('Bob', 'three', ['src/db.ts']);
+      await client.close();
+      await connect(false, repo);
+    });
+
+    afterEach(() => {
+      rmSync(repo, { recursive: true, force: true });
+    });
+
+    it('ranks the authors of a file', async () => {
+      const { isError, text } = await call('file_experts', { path: 'src/db.ts' });
+      expect(isError).toBe(false);
+      expect(text).toContain('Experts for src/db.ts (file, 3 commits, bus factor 1):');
+      expect(text).toMatch(/Alice: 2 commits \(67%\)/);
+      expect(text).toMatch(/Bob: 1 commit \(33%\)/);
+    });
+
+    it('applies the filters and reports unknown paths as tool errors', async () => {
+      const found = await call('file_experts', {
+        language: 'python',
+        limit: 1,
+        since: '1 year ago',
+        include_tests: false,
+      });
+      expect(found.isError).toBe(false);
+      expect(found.text).toContain('Experts for . (directory, 1 commit since 1 year ago');
+      const unknown = await call('file_experts', { path: 'nope.ts' });
+      expect(unknown.isError).toBe(true);
+      expect(unknown.text).toContain('nope.ts is not an indexed file or directory');
+    });
+
+    it('returns git failures as tool errors', async () => {
+      const notRepo = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+      try {
+        await client.close();
+        await connect(false, notRepo);
+        const result = await call('file_experts', {});
         expect(result.isError).toBe(true);
         expect(result.text).toContain('is not inside a git repository');
       } finally {
