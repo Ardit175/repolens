@@ -217,3 +217,68 @@ export async function commitFiles(
 ): Promise<CommitFiles[]> {
   return parseNameOnlyLog(await historyLog(root, options, '--name-only', '%x01%H %cI'));
 }
+
+/** Lines added and deleted in one file by one commit. */
+export interface FileChange {
+  path: string;
+  added: number;
+  deleted: number;
+}
+
+/** One non-merge commit with its author and per-file line counts. */
+export interface AuthorCommit {
+  hash: string;
+  /** Author date, ISO 8601 strict (%aI). */
+  date: string;
+  /** Author name after .mailmap (%aN). Emails are never read. */
+  author: string;
+  /** Changed files relative to root, posix separators, sorted with compare. Binary changes count 0 lines. */
+  files: FileChange[];
+}
+
+/**
+ * Reads commits from `git log --numstat -z` output whose commits start with `COMMIT_MARKER`, the
+ * commit hash, a space, the author date, a space and the author name (which may contain spaces),
+ * followed by NUL-separated numstat entries. The commit order of the output (newest first) is
+ * kept. A commit without files is kept with `files: []`. Binary files, shown as `-` for both
+ * counts, count as 0 lines.
+ */
+export function parseAuthorLog(output: string): AuthorCommit[] {
+  return output
+    .split(COMMIT_MARKER)
+    .slice(1)
+    .map((block) => {
+      const [header = '', ...entries] = block.split('\0');
+      const firstSpace = header.indexOf(' ');
+      const secondSpace = header.indexOf(' ', firstSpace + 1);
+      if (entries[0] !== undefined) entries[0] = entries[0].replace(/^\n/, '');
+      const byPath = new Map<string, FileChange>();
+      for (const entry of entries) {
+        const match = /^(\d+|-)\t(\d+|-)\t(.+)$/s.exec(entry);
+        if (match === null) continue;
+        const file = match[3]!.replaceAll('\\', '/');
+        const change = byPath.get(file) ?? { path: file, added: 0, deleted: 0 };
+        change.added += match[1] === '-' ? 0 : Number(match[1]);
+        change.deleted += match[2] === '-' ? 0 : Number(match[2]);
+        byPath.set(file, change);
+      }
+      return {
+        hash: header.slice(0, firstSpace),
+        date: header.slice(firstSpace + 1, secondSpace),
+        author: header.slice(secondSpace + 1),
+        files: [...byPath.values()].sort((a, b) => compare(a.path, b.path)),
+      };
+    });
+}
+
+/**
+ * The author and the changed files with line counts of each non-merge commit under `root`, newest
+ * commit first, with the same history window, rename handling and errors as `fileChurn`. A
+ * repository without commits gives `[]`.
+ */
+export async function authorCommits(
+  root: string,
+  options: ChurnOptions = {},
+): Promise<AuthorCommit[]> {
+  return parseAuthorLog(await historyLog(root, options, '--numstat', '%x01%H %aI %aN'));
+}

@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  authorCommits,
   changedFiles,
   commitFiles,
   fileChurn,
   GitError,
+  parseAuthorLog,
   parseNameOnlyLog,
   parseNumstatLog,
 } from './git.js';
@@ -504,6 +506,154 @@ describe('commitFiles', () => {
     const plain = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
     try {
       await expect(commitFiles(plain)).rejects.toThrow(
+        new GitError(`${plain} is not inside a git repository`),
+      );
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('parseAuthorLog', () => {
+  const header = (hash: string, date: string, author: string) =>
+    `\x01${hash} ${date} ${author}\0\n`;
+
+  it('returns nothing for empty output', () => {
+    expect(parseAuthorLog('')).toEqual([]);
+  });
+
+  it('keeps an author name with spaces and reads line counts', () => {
+    const output =
+      header('h1', '2026-01-01T10:00:00+00:00', 'Mary Jane van Dijk') +
+      ['3\t1\tsrc/b.ts', '5\t0\ta.ts'].join('\0') +
+      '\0';
+    expect(parseAuthorLog(output)).toEqual([
+      {
+        hash: 'h1',
+        date: '2026-01-01T10:00:00+00:00',
+        author: 'Mary Jane van Dijk',
+        files: [
+          { path: 'a.ts', added: 5, deleted: 0 },
+          { path: 'src/b.ts', added: 3, deleted: 1 },
+        ],
+      },
+    ]);
+  });
+
+  it('counts binary changes as zero lines and keeps odd paths intact', () => {
+    const output =
+      header('h1', '2026-01-01T00:00:00+00:00', 'Ann') +
+      ['-\t-\timg/é.png', '1\t1\tmy file.ts', '2\t0\tsrc\\win.ts'].join('\0') +
+      '\0';
+    expect(parseAuthorLog(output)[0]!.files).toEqual([
+      { path: 'img/é.png', added: 0, deleted: 0 },
+      { path: 'my file.ts', added: 1, deleted: 1 },
+      { path: 'src/win.ts', added: 2, deleted: 0 },
+    ]);
+  });
+
+  it('reads several commits newest first and keeps a commit without files', () => {
+    const output =
+      header('h3', '2026-03-01T00:00:00+00:00', 'Bob') +
+      header('h2', '2026-02-01T00:00:00+00:00', 'Ann').slice(0, -1) +
+      'garbage\0' +
+      '1\t2\ta.ts\0' +
+      header('h1', '2026-01-01T00:00:00+00:00', 'Bob').slice(0, -1) +
+      '4\t0\tb.ts\0';
+    expect(parseAuthorLog(output).map((c) => [c.hash, c.author, c.files.length])).toEqual([
+      ['h3', 'Bob', 0],
+      ['h2', 'Ann', 1],
+      ['h1', 'Bob', 1],
+    ]);
+  });
+});
+
+describe('authorCommits', () => {
+  function commitAs(author: string, message: string): void {
+    git('add', '-A');
+    execFileSync(
+      'git',
+      [
+        '-C',
+        repo,
+        '-c',
+        'user.name=Committer',
+        '-c',
+        'user.email=committer@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '-m',
+        message,
+      ],
+      {
+        stdio: 'pipe',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: author,
+          GIT_AUTHOR_EMAIL: 'author@example.com',
+          GIT_AUTHOR_DATE: '2024-03-04T05:06:07Z',
+        },
+      },
+    );
+  }
+
+  it('reads author, files and line counts of each commit, newest first', async () => {
+    write('src/b.ts', '1\n2\n');
+    write('a.ts', '1\n');
+    commitAs('Alice Smith', 'init');
+    write('src/b.ts', '1\n');
+    write('c.ts', '1\n2\n3\n');
+    commitAs('Bob Jones', 'second');
+    const commits = await authorCommits(repo);
+    expect(commits.map((c) => [c.author, c.files])).toEqual([
+      [
+        'Bob Jones',
+        [
+          { path: 'c.ts', added: 3, deleted: 0 },
+          { path: 'src/b.ts', added: 0, deleted: 1 },
+        ],
+      ],
+      [
+        'Alice Smith',
+        [
+          { path: 'a.ts', added: 1, deleted: 0 },
+          { path: 'src/b.ts', added: 2, deleted: 0 },
+        ],
+      ],
+    ]);
+    expect(commits[0]!.hash).toMatch(/^[0-9a-f]{40}$/);
+    expect(Date.parse(commits[0]!.date)).toBe(Date.parse('2024-03-04T05:06:07Z'));
+  });
+
+  it('honours since', async () => {
+    write('old.ts');
+    commitAllAt('old', '2020-01-01T12:00:00Z');
+    write('new.ts');
+    commitAll('new');
+    expect(await authorCommits(repo)).toHaveLength(2);
+    expect(
+      (await authorCommits(repo, { since: '2021-01-01' })).map((c) => c.files[0]!.path),
+    ).toEqual(['new.ts']);
+  });
+
+  it('returns nothing for a repository without commits', async () => {
+    write('a.ts');
+    expect(await authorCommits(repo)).toEqual([]);
+  });
+
+  it('rejects an invalid since', async () => {
+    write('a.ts');
+    commitAll('init');
+    await expect(authorCommits(repo, { since: '--x' })).rejects.toThrow(
+      new GitError('invalid --since value "--x"'),
+    );
+  });
+
+  it('throws a GitError outside a repository', async () => {
+    const plain = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+    try {
+      await expect(authorCommits(plain)).rejects.toThrow(
         new GitError(`${plain} is not inside a git repository`),
       );
     } finally {
