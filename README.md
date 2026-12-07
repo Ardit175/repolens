@@ -9,7 +9,7 @@ Index a codebase into embeddings and a symbol graph so LLMs can search and navig
 ```bash
 npm ci
 npm run dev -- index <path>
-npm run check  # runs everything CI runs: lint, format check, typecheck, coverage, build
+npm run check  # runs everything CI runs: dependency audit, lint, format check, typecheck, coverage, build
 ```
 
 `npm ci` also installs the git pre-commit hook (lint, format check and typecheck) from `.githooks/`.
