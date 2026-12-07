@@ -7,6 +7,7 @@ import { MAX_DEPS_DEPTH } from '../deps.js';
 import { DEFAULT_MIN_COUPLING, DEFAULT_MIN_TOGETHER, MAX_COCHANGE_LIMIT } from '../cochange.js';
 import { MAX_HOTSPOT_LIMIT } from '../hotspots.js';
 import { MAX_HUB_LIMIT } from '../hubs.js';
+import { DEFAULT_EXPERTS_LIMIT, MAX_EXPERTS_LIMIT } from '../experts.js';
 import { MAX_IMPACT_DEPTH } from '../impact.js';
 import { OUTLINE_KINDS } from '../outline.js';
 import { MAX_DUPLICATE_GROUPS } from '../duplicates.js';
@@ -20,6 +21,7 @@ import {
   changeImpact,
   fileContext,
   fileDependencies,
+  fileExperts,
   findReferences,
   getSymbol,
   hubFiles,
@@ -418,6 +420,49 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => coChangePairs(runtime, input)),
+  );
+
+  server.registerTool(
+    'file_experts',
+    {
+      description:
+        'Finds who wrote and maintains an indexed file or directory (the whole index by default) from git history: authors ranked by non-merge commits that touched it, then lines changed, with share of commits, files touched, lines added and deleted, and first and last change, plus the bus factor (fewest authors covering more than half the commits) and how many changed files have a single author. Useful to know whom to ask or who should review. Commits that change more than 50 indexed files are ignored and renames are not followed. Test files are left out unless include_tests is set (a test file asked for directly is always counted). Author names are as mapped by .mailmap, no emails are shown. Needs the server to be started with --root <path> or --watch <path> so it can read git history. At most 50 authors.',
+      inputSchema: {
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            'An indexed file or directory, e.g. "src/auth.ts" or "src/"; default the whole index',
+          ),
+        since: z
+          .string()
+          .min(1)
+          .max(100)
+          .refine((value) => !value.startsWith('-'), 'must not start with "-"')
+          .optional()
+          .describe(
+            'Only commits newer than this, e.g. "6 months ago" or "2026-01-01"; default all',
+          ),
+        language: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only count files in this language, e.g. "typescript"'),
+        include_tests: z.boolean().optional().describe('Count test files too, default false'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_EXPERTS_LIMIT)
+          .optional()
+          .describe(
+            `How many authors to report, 1-${MAX_EXPERTS_LIMIT}, default ${DEFAULT_EXPERTS_LIMIT}`,
+          ),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => fileExperts(runtime, input)),
   );
 
   server.registerTool(

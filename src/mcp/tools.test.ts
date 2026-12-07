@@ -15,6 +15,7 @@ import {
   coChangePairs,
   fileContext,
   fileDependencies,
+  fileExperts,
   findReferences,
   getSymbol,
   hubFiles,
@@ -587,6 +588,94 @@ describe('coChangePairs', () => {
       expect(await coChangePairs(withRoot, { language: 'rust' })).toContain(
         'No indexed files that match the filters',
       );
+    });
+  });
+});
+
+describe('fileExperts', () => {
+  it('raises a ToolError without a repository root', async () => {
+    await expect(fileExperts(await seededRuntime(), {})).rejects.toThrow(ToolError);
+    await expect(fileExperts(await seededRuntime(), {})).rejects.toThrow(
+      'file_experts reads git history',
+    );
+  });
+
+  it('turns a git failure into a ToolError', async () => {
+    const notRepo = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+    try {
+      const withRoot = { ...(await seededRuntime()), root: notRepo };
+      await expect(fileExperts(withRoot, {})).rejects.toThrow(ToolError);
+      await expect(fileExperts(withRoot, {})).rejects.toThrow('not inside a git repository');
+      await expect(fileExperts(withRoot, { since: '-x' })).rejects.toThrow('invalid --since value');
+    } finally {
+      rmSync(notRepo, { recursive: true, force: true });
+    }
+  });
+
+  describe('with a git checkout', () => {
+    let repo: string;
+    let withRoot: Runtime;
+    const commit = (author: string, message: string, files: string[]) => {
+      for (const file of files) {
+        mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+        writeFileSync(path.join(repo, file), `${message}\n`);
+      }
+      const git = (...args: string[]) =>
+        execFileSync(
+          'git',
+          ['-C', repo, '-c', `user.name=${author}`, '-c', `user.email=${author}@t`, ...args],
+          { stdio: 'ignore' },
+        );
+      git('add', '-A');
+      git('commit', '-m', message);
+    };
+
+    beforeAll(async () => {
+      repo = mkdtempSync(path.join(tmpdir(), 'repolens-experts-'));
+      execFileSync('git', ['-C', repo, 'init', '-q']);
+      commit('Alice', 'one', ['src/auth.ts', 'src/db.ts', 'scripts/seed.py']);
+      commit('Alice', 'two', ['src/auth.ts']);
+      commit('Bob', 'three', ['src/auth.ts', 'src/db.ts']);
+      withRoot = { ...(await seededRuntime()), root: repo };
+    });
+
+    afterAll(() => {
+      rmSync(repo, { recursive: true, force: true });
+    });
+
+    it('ranks the authors of the whole index', async () => {
+      const text = await fileExperts(withRoot, {});
+      expect(text).toContain('Experts for . (directory, 3 commits, bus factor 1):');
+      expect(text).toMatch(/Alice: 2 commits \(67%\), 3 files, /);
+      expect(text).toMatch(/Bob: 1 commit \(33%\), 2 files, /);
+      expect(text.indexOf('Alice')).toBeLessThan(text.indexOf('Bob'));
+      expect(text).toContain('Single-author files: 1 of 3 changed.');
+      expect(text).not.toContain('@t');
+    });
+
+    it('reports a single file and a directory', async () => {
+      const file = await fileExperts(withRoot, { path: 'src/auth.ts', since: '1 year ago' });
+      expect(file).toContain('Experts for src/auth.ts (file, 3 commits since 1 year ago');
+      expect(file).not.toContain('Single-author files');
+      const dir = await fileExperts(withRoot, { path: 'src/' });
+      expect(dir).toContain('Experts for src/ (directory, 3 commits');
+      expect(dir).toContain('Single-author files: 0 of 2 changed.');
+    });
+
+    it('raises a ToolError for an unknown path', async () => {
+      await expect(fileExperts(withRoot, { path: 'nope/' })).rejects.toThrow(ToolError);
+      await expect(fileExperts(withRoot, { path: 'nope/' })).rejects.toThrow(
+        'nope/ is not an indexed file or directory',
+      );
+    });
+
+    it('applies the language filter, the test switch and the limit', async () => {
+      const python = await fileExperts(withRoot, { language: 'python', include_tests: true });
+      expect(python).toContain('Experts for . (directory, 1 commit,');
+      expect(python).not.toContain('Bob');
+      const limited = await fileExperts(withRoot, { limit: 1 });
+      expect(limited).toContain('(showing 1 of 2 authors)');
+      expect(limited).not.toContain('Bob:');
     });
   });
 });
