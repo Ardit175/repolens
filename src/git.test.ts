@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -7,11 +7,14 @@ import {
   authorCommits,
   changedFiles,
   commitFiles,
+  diffHunks,
   fileChurn,
   GitError,
   parseAuthorLog,
   parseNameOnlyLog,
   parseNumstatLog,
+  parseUnifiedDiff,
+  unquoteGitPath,
 } from './git.js';
 
 let repo: string;
@@ -659,5 +662,322 @@ describe('authorCommits', () => {
     } finally {
       rmSync(plain, { recursive: true, force: true });
     }
+  });
+});
+
+describe('unquoteGitPath', () => {
+  it('returns unquoted paths as they are', () => {
+    expect(unquoteGitPath('src/a b.ts')).toBe('src/a b.ts');
+  });
+
+  it('decodes octal UTF-8 bytes and C escapes', () => {
+    expect(unquoteGitPath('"sp\\303\\251cial \\"x\\".ts"')).toBe('spécial "x".ts');
+    expect(unquoteGitPath('"a\\\\b\\tc\\nd\\a\\\\"')).toBe('a\\b\tc\nd\x07\\');
+    expect(unquoteGitPath('"\\q"')).toBe('q');
+  });
+});
+
+describe('parseUnifiedDiff', () => {
+  it('reads replace, pure add and pure delete hunks of a modified file', () => {
+    const output = [
+      'diff --git a/src/a.ts b/src/a.ts',
+      'index 111..222 100644',
+      '--- a/src/a.ts',
+      '+++ b/src/a.ts',
+      '@@ -3,2 +3,3 @@ function f() {',
+      '-old1',
+      '-old2',
+      '+new1',
+      '+new2',
+      '+new3',
+      '@@ -10,0 +12,2 @@',
+      '+added1',
+      '+added2',
+      '@@ -20,4 +24,0 @@',
+      '-gone1',
+      '-gone2',
+      '-gone3',
+      '-gone4',
+      '@@ -30 +30 @@',
+      '-x',
+      '+y',
+      '',
+    ].join('\n');
+    expect(parseUnifiedDiff(output)).toEqual([
+      {
+        path: 'src/a.ts',
+        status: 'modified',
+        changed: [
+          { start: 3, end: 5 },
+          { start: 12, end: 13 },
+          { start: 30, end: 30 },
+        ],
+        removedAfter: [24],
+        added: 6,
+        deleted: 7,
+        binary: false,
+      },
+    ]);
+  });
+
+  it('merges adjacent ranges and records a deletion before line 1', () => {
+    const output = [
+      'diff --git a/a.ts b/a.ts',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -1 +0,0 @@',
+      '-first',
+      '@@ -4,0 +5,2 @@',
+      '+a',
+      '+b',
+      '@@ -6 +7,2 @@',
+      '+c',
+      '+d',
+    ].join('\n');
+    const [file] = parseUnifiedDiff(output);
+    expect(file!.changed).toEqual([{ start: 5, end: 8 }]);
+    expect(file!.removedAfter).toEqual([0]);
+  });
+
+  it('reads new and deleted files', () => {
+    const output = [
+      'diff --git a/new.ts b/new.ts',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/new.ts',
+      '@@ -0,0 +1,3 @@',
+      '+1',
+      '+2',
+      '+3',
+      'diff --git a/old.ts b/old.ts',
+      'deleted file mode 100644',
+      '--- a/old.ts',
+      '+++ /dev/null',
+      '@@ -1,2 +0,0 @@',
+      '-1',
+      '-2',
+      '',
+    ].join('\n');
+    expect(parseUnifiedDiff(output)).toEqual([
+      {
+        path: 'new.ts',
+        status: 'added',
+        changed: [{ start: 1, end: 3 }],
+        removedAfter: [],
+        added: 3,
+        deleted: 0,
+        binary: false,
+      },
+      {
+        path: 'old.ts',
+        status: 'deleted',
+        changed: [],
+        removedAfter: [0],
+        added: 0,
+        deleted: 2,
+        binary: false,
+      },
+    ]);
+  });
+
+  it('marks binary files and skips mode-only changes', () => {
+    const output = [
+      'diff --git a/img.png b/img.png',
+      'index 1..2 100644',
+      'Binary files a/img.png and b/img.png differ',
+      'diff --git a/run.sh b/run.sh',
+      'old mode 100644',
+      'new mode 100755',
+      'diff --git a/empty.txt b/empty.txt',
+      'new file mode 100644',
+      'index 0000000..e69de29',
+    ].join('\n');
+    expect(parseUnifiedDiff(output)).toEqual([
+      {
+        path: 'empty.txt',
+        status: 'added',
+        changed: [],
+        removedAfter: [],
+        added: 0,
+        deleted: 0,
+        binary: false,
+      },
+      {
+        path: 'img.png',
+        status: 'modified',
+        changed: [],
+        removedAfter: [],
+        added: 0,
+        deleted: 0,
+        binary: true,
+      },
+    ]);
+  });
+
+  it('reads plain paths with spaces and C-quoted paths', () => {
+    const output = [
+      'diff --git a/my dir/a b.ts b/my dir/a b.ts',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      'diff --git "a/sp\\303\\251cial \\"x\\".ts" "b/sp\\303\\251cial \\"x\\".ts"',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      'not a hunk header',
+    ].join('\n');
+    expect(parseUnifiedDiff(output).map((f) => f.path)).toEqual([
+      'my dir/a b.ts',
+      'spécial "x".ts',
+    ]);
+  });
+
+  it('ignores text before the first file and malformed hunk headers', () => {
+    const output = ['junk', 'diff --git a/a.ts b/a.ts', '@@ nonsense @@', '@@ -1 +1 @@'].join('\n');
+    expect(parseUnifiedDiff(output)).toHaveLength(1);
+    expect(parseUnifiedDiff('')).toEqual([]);
+  });
+});
+
+describe('diffHunks', () => {
+  const byPath = (files: Awaited<ReturnType<typeof diffHunks>>, name: string) =>
+    files.find((file) => file.path === name)!;
+
+  it('reports edits, added and deleted lines against HEAD', async () => {
+    write('a.ts', 'one\ntwo\nthree\nfour\nfive\n');
+    commitAll('init');
+    write('a.ts', 'one\nTWO\nthree\nfive\nsix\n');
+    const [file] = await diffHunks(repo);
+    expect(file).toMatchObject({
+      path: 'a.ts',
+      status: 'modified',
+      changed: [
+        { start: 2, end: 2 },
+        { start: 5, end: 5 },
+      ],
+      removedAfter: [3],
+      added: 2,
+      deleted: 2,
+    });
+  });
+
+  it('combines staged and unstaged changes', async () => {
+    write('a.ts', '1\n2\n3\n');
+    commitAll('init');
+    write('a.ts', '1\nstaged\n3\n');
+    git('add', 'a.ts');
+    write('a.ts', '1\nstaged\n3\nunstaged\n');
+    const [file] = await diffHunks(repo);
+    expect(file!.changed).toEqual([
+      { start: 2, end: 2 },
+      { start: 4, end: 4 },
+    ]);
+  });
+
+  it('lists untracked text files as added, binary files as binary and ignores ignored files', async () => {
+    write('a.ts', '1\n');
+    write('.gitignore', 'ignored.ts\n');
+    commitAll('init');
+    write('new.ts', 'a\nb\nc');
+    write('trailing.ts', 'a\nb\n');
+    write('empty.ts', '');
+    write('ignored.ts', 'x\n');
+    writeFileSync(path.join(repo, 'img.bin'), Buffer.from([1, 0, 2]));
+    const files = await diffHunks(repo);
+    expect(files.map((f) => f.path)).toEqual(['empty.ts', 'img.bin', 'new.ts', 'trailing.ts']);
+    expect(byPath(files, 'new.ts')).toMatchObject({
+      status: 'added',
+      changed: [{ start: 1, end: 3 }],
+      added: 3,
+    });
+    expect(byPath(files, 'trailing.ts').changed).toEqual([{ start: 1, end: 2 }]);
+    expect(byPath(files, 'empty.ts')).toMatchObject({ changed: [], added: 0, binary: false });
+    expect(byPath(files, 'img.bin')).toMatchObject({ binary: true, changed: [], added: 0 });
+  });
+
+  it('reports a deleted file under its path', async () => {
+    write('a.ts', '1\n2\n');
+    write('b.ts', 'x\n');
+    commitAll('init');
+    rmSync(path.join(repo, 'a.ts'));
+    expect(await diffHunks(repo)).toMatchObject([
+      { path: 'a.ts', status: 'deleted', changed: [], deleted: 2 },
+    ]);
+  });
+
+  it('reports a moved file as deleted old path plus added new path', async () => {
+    write('old.ts', 'a\nb\n');
+    commitAll('init');
+    git('mv', 'old.ts', 'new.ts');
+    const files = await diffHunks(repo);
+    expect(files.map((f) => [f.path, f.status])).toEqual([
+      ['new.ts', 'added'],
+      ['old.ts', 'deleted'],
+    ]);
+  });
+
+  it('returns paths relative to a subdirectory root', async () => {
+    write('src/a.ts', '1\n');
+    write('other/b.ts', '1\n');
+    commitAll('init');
+    write('src/a.ts', '2\n');
+    write('src/deep/new.ts', 'x\n');
+    write('other/b.ts', '2\n');
+    const files = await diffHunks(path.join(repo, 'src'));
+    expect(files.map((f) => f.path)).toEqual(['a.ts', 'deep/new.ts']);
+  });
+
+  it('keeps names that need quoting', async () => {
+    write('spécial file.ts', '1\n');
+    commitAll('init');
+    write('spécial file.ts', '2\n');
+    expect((await diffHunks(repo)).map((f) => f.path)).toEqual(['spécial file.ts']);
+  });
+
+  it('includes the branch commits when given a ref', async () => {
+    write('a.ts', '1\n');
+    commitAll('init');
+    git('checkout', '-b', 'feature');
+    write('a.ts', '1\n2\n');
+    commitAll('feature commit');
+    git('checkout', 'main');
+    write('main-only.ts', 'x\n');
+    commitAll('main commit');
+    git('checkout', 'feature');
+    const files = await diffHunks(repo, 'main');
+    expect(files.map((f) => f.path)).toEqual(['a.ts']);
+    expect(files[0]!.changed).toEqual([{ start: 2, end: 2 }]);
+    expect(await diffHunks(repo)).toEqual([]);
+  });
+
+  it('throws GitError for an unknown ref, an option-like ref and a non-repository', async () => {
+    write('a.ts', '1\n');
+    commitAll('init');
+    await expect(diffHunks(repo, 'nope')).rejects.toBeInstanceOf(GitError);
+    await expect(diffHunks(repo, '-x')).rejects.toThrow('invalid git ref');
+    const plain = mkdtempSync(path.join(tmpdir(), 'repolens-plain-'));
+    try {
+      await expect(diffHunks(plain)).rejects.toBeInstanceOf(GitError);
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+
+  it('lists only untracked files in a repository without commits', async () => {
+    write('a.ts', '1\n2\n');
+    const files = await diffHunks(repo);
+    expect(files).toMatchObject([{ path: 'a.ts', status: 'added', added: 2 }]);
+  });
+
+  it('skips untracked entries that cannot be read', async () => {
+    write('a.ts', '1\n');
+    commitAll('init');
+    const nested = path.join(repo, 'nested');
+    mkdirSync(nested);
+    execFileSync('git', ['-C', nested, 'init', '-b', 'main'], { stdio: 'pipe' });
+    writeFileSync(path.join(nested, 'f.txt'), 'x');
+    renameSync(path.join(repo, 'a.ts'), path.join(repo, 'b.ts'));
+    const files = await diffHunks(repo);
+    expect(files.map((f) => f.path)).toEqual(['a.ts', 'b.ts']);
   });
 });

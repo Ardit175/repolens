@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { compare } from './map/links.js';
 
@@ -281,4 +283,215 @@ export async function authorCommits(
   options: ChurnOptions = {},
 ): Promise<AuthorCommit[]> {
   return parseAuthorLog(await historyLog(root, options, '--numstat', '%x01%H %aI %aN'));
+}
+
+/** 1-based inclusive line range on the new (working tree) side of a diff. */
+export interface LineRange {
+  start: number;
+  end: number;
+}
+
+/** One file of a diff, reduced to the line ranges that matter on the new side. */
+export interface FileDiff {
+  /** Posix path relative to root: the new path, or the old path for a deleted file. */
+  path: string;
+  status: 'added' | 'modified' | 'deleted';
+  /** New-side ranges of added or replaced lines, sorted, merged when adjacent. Empty for deleted and binary files. */
+  changed: LineRange[];
+  /** Pure deletions (old lines removed, nothing added in their place): the new-side line after which they were removed (0 = before line 1). Sorted, unique. */
+  removedAfter: number[];
+  /** Lines added. */
+  added: number;
+  /** Lines deleted. */
+  deleted: number;
+  binary: boolean;
+}
+
+const SIMPLE_ESCAPES: Record<string, string> = {
+  a: '\x07',
+  b: '\b',
+  f: '\f',
+  n: '\n',
+  r: '\r',
+  t: '\t',
+  v: '\v',
+  '\\': '\\',
+  '"': '"',
+};
+
+/**
+ * Decodes a path in git's C-style quoting, including the surrounding double quotes: octal escapes
+ * are UTF-8 bytes, and `\"`, `\\`, `\t`, `\n` and the other single-letter escapes are as in C.
+ * An unquoted path is returned as it is.
+ */
+export function unquoteGitPath(quoted: string): string {
+  if (!(quoted.length >= 2 && quoted.startsWith('"') && quoted.endsWith('"'))) return quoted;
+  const inner = quoted.slice(1, -1);
+  const bytes: number[] = [];
+  for (let i = 0; i < inner.length; i++) {
+    const char = inner[i]!;
+    if (char !== '\\') {
+      bytes.push(...Buffer.from(char, 'utf8'));
+      continue;
+    }
+    const octal = /^[0-7]{1,3}/.exec(inner.slice(i + 1, i + 4));
+    if (octal !== null) {
+      bytes.push(parseInt(octal[0], 8) & 0xff);
+      i += octal[0].length;
+      continue;
+    }
+    const next = inner[++i] ?? '';
+    bytes.push(...Buffer.from(SIMPLE_ESCAPES[next] ?? next, 'utf8'));
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+/** The path of a `diff --git a/P b/P` header (both sides are equal because renames are off). */
+function headerPath(rest: string): string {
+  if (rest.startsWith('"')) {
+    let end = 1;
+    while (end < rest.length && rest[end] !== '"') end += rest[end] === '\\' ? 2 : 1;
+    return unquoteGitPath(rest.slice(0, end + 1)).slice(2);
+  }
+  const length = Math.floor((rest.length - 5) / 2);
+  return rest.slice(2, 2 + length);
+}
+
+function mergeRanges(ranges: LineRange[]): LineRange[] {
+  const merged: LineRange[] = [];
+  for (const range of [...ranges].sort((a, b) => a.start - b.start)) {
+    const last = merged[merged.length - 1];
+    if (last !== undefined && range.start <= last.end + 1) last.end = Math.max(last.end, range.end);
+    else merged.push({ ...range });
+  }
+  return merged;
+}
+
+/**
+ * Parses `git diff -U0 --no-renames` output. The path comes from the `diff --git` header, the
+ * status from `new file mode` / `deleted file mode`, and the lines from the `@@ -a,b +c,d @@`
+ * hunk headers (an omitted count means 1; `+c,0` is a pure deletion after line c). Files with
+ * neither hunks nor a binary change, such as mode-only changes, are skipped. Sorted by path.
+ */
+export function parseUnifiedDiff(output: string): FileDiff[] {
+  const files: FileDiff[] = [];
+  let current: FileDiff | undefined;
+  let ranges: LineRange[] = [];
+  let hunks = 0;
+  const finish = (): void => {
+    if (current === undefined) return;
+    current.changed = mergeRanges(ranges);
+    current.removedAfter = [...new Set(current.removedAfter)].sort((a, b) => a - b);
+    if (hunks > 0 || current.binary || current.status !== 'modified') files.push(current);
+    current = undefined;
+  };
+  for (const line of output.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      finish();
+      ranges = [];
+      hunks = 0;
+      current = {
+        path: headerPath(line.slice('diff --git '.length)).replaceAll('\\', '/'),
+        status: 'modified',
+        changed: [],
+        removedAfter: [],
+        added: 0,
+        deleted: 0,
+        binary: false,
+      };
+    } else if (current === undefined) {
+      continue;
+    } else if (line.startsWith('new file mode')) {
+      current.status = 'added';
+    } else if (line.startsWith('deleted file mode')) {
+      current.status = 'deleted';
+    } else if (line.startsWith('Binary files ')) {
+      current.binary = true;
+    } else if (line.startsWith('@@ ')) {
+      const match = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      if (match === null) continue;
+      hunks++;
+      const removed = match[1] === undefined ? 1 : Number(match[1]);
+      const start = Number(match[2]);
+      const added = match[3] === undefined ? 1 : Number(match[3]);
+      current.deleted += removed;
+      current.added += added;
+      if (added === 0) current.removedAfter.push(start);
+      else ranges.push({ start, end: start + added - 1 });
+    }
+  }
+  finish();
+  return files.sort((a, b) => compare(a.path, b.path));
+}
+
+/** Lines in a text: a trailing newline does not start another line. */
+function countLines(text: string): number {
+  if (text === '') return 0;
+  let count = 1;
+  for (const char of text) if (char === '\n') count++;
+  return text.endsWith('\n') ? count - 1 : count;
+}
+
+/** An untracked file as an all-added diff; binary when a NUL byte is in its first 8000 bytes. */
+async function untrackedDiff(root: string, name: string): Promise<FileDiff | undefined> {
+  let data: Buffer;
+  try {
+    data = await readFile(path.join(root, name));
+  } catch {
+    return undefined; // a directory (nested repository) or a broken symlink
+  }
+  const file: FileDiff = {
+    path: name,
+    status: 'added',
+    changed: [],
+    removedAfter: [],
+    added: 0,
+    deleted: 0,
+    binary: data.subarray(0, 8000).includes(0),
+  };
+  if (file.binary) return file;
+  const lines = countLines(data.toString('utf8'));
+  if (lines > 0) file.changed = [{ start: 1, end: lines }];
+  file.added = lines;
+  return file;
+}
+
+/**
+ * Line level changes of the working tree with the same scope, base and errors as `changedFiles`
+ * (HEAD, or the merge base with `ref`; untracked files that are not ignored count as added).
+ * A moved file is a deleted old path plus an added new path. Sorted by path.
+ */
+export async function diffHunks(root: string, ref?: string): Promise<FileDiff[]> {
+  try {
+    await git(root, ['rev-parse', '--show-toplevel']);
+  } catch {
+    throw new GitError(`${root} is not inside a git repository`);
+  }
+  const base = await diffBase(root, ref);
+  const tracked =
+    base === undefined
+      ? []
+      : parseUnifiedDiff(
+          await git(root, [
+            '-c',
+            'core.quotePath=false',
+            'diff',
+            '-U0',
+            '--no-renames',
+            '--relative',
+            '--no-color',
+            '--no-ext-diff',
+            base,
+          ]),
+        );
+  const known = new Set(tracked.map((file) => file.path));
+  const untracked = await git(root, ['ls-files', '--others', '--exclude-standard', '-z']);
+  const files = [...tracked];
+  for (const name of splitNul(untracked)) {
+    const posix = name.replaceAll('\\', '/');
+    if (known.has(posix)) continue;
+    const file = await untrackedDiff(root, name);
+    if (file !== undefined) files.push({ ...file, path: posix });
+  }
+  return files.sort((a, b) => compare(a.path, b.path));
 }
