@@ -5,7 +5,8 @@ import type { Runtime } from '../runtime.js';
 import { chunkId, InMemoryVectorStore } from '../store/index.js';
 import { FakeEmbeddingProvider } from '../testing.js';
 
-const SOURCES: Record<string, string> = {
+/** The text of the files the seeded index was built from. */
+export const SOURCES: Record<string, string> = {
   'src/auth.ts': `export class AuthService {
   login(user: string, password: string): boolean {
     return password.length > 0 && user.length > 0;

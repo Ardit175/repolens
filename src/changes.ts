@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { isTestFile } from './affected-tests.js';
 import type { Chunk, SymbolKind } from './chunker/types.js';
 import { normalisePath, toDirectoryPrefix } from './deps.js';
@@ -64,6 +66,19 @@ export interface ChangedSymbolsInput {
   includeTests?: boolean;
   /** Reads a working-tree file relative to the index root; undefined when it does not exist. Used for the stale check. */
   readFile: (path: string) => Promise<string | undefined>;
+}
+
+/** Reads files under `root` as the `readFile` of `ChangedSymbolsInput`: undefined for a missing file or a directory. */
+export function workingTreeReader(root: string): ChangedSymbolsInput['readFile'] {
+  return async (file) => {
+    try {
+      return await readFile(path.join(root, file), 'utf8');
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'EISDIR') return undefined;
+      throw error;
+    }
+  };
 }
 
 export const MAX_CHANGED_SYMBOL_FILES = 100;

@@ -17,6 +17,7 @@ import {
   affectedTests,
   callGraph,
   changeHotspots,
+  changedSymbols,
   coChangePairs,
   changeImpact,
   fileContext,
@@ -463,6 +464,38 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => fileExperts(runtime, input)),
+  );
+
+  server.registerTool(
+    'changed_symbols',
+    {
+      description:
+        'Lists the functions, methods and classes changed in the working tree (or since the merge base with a branch) with whether each was added, modified or removed and how many other files call it. Use it to review a change or to decide what to check before committing. Reads git, so the server needs --root <path> or --watch <path>, and the index should be current (serve --watch) for the line ranges to match. Calls match by name only. Test files are left out unless includeTests is set. At most 100 files and 300 symbols.',
+      inputSchema: {
+        ref: z
+          .string()
+          .min(1)
+          .max(200)
+          .refine((value) => !value.startsWith('-'), 'must not start with "-"')
+          .optional()
+          .describe(
+            'Compare against the merge base of this branch or commit and HEAD, e.g. "main"; default HEAD (uncommitted changes)',
+          ),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only this file or directory, e.g. "src/auth.ts" or "src/"; default all'),
+        language: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only files in this language, e.g. "typescript"'),
+        includeTests: z.boolean().optional().describe('Include changed test files, default false'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => changedSymbols(runtime, input)),
   );
 
   server.registerTool(

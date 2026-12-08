@@ -13,8 +13,9 @@ import type { Runtime } from '../runtime.js';
 import { describeMatch, searchIndex, type SearchMode } from '../search.js';
 import { formatIndexStatus, getIndexStatus } from '../status.js';
 import { formatSymbolOutline, getSymbolOutline } from '../outline.js';
-import { authorCommits, commitFiles, fileChurn, GitError } from '../git.js';
+import { authorCommits, commitFiles, diffHunks, fileChurn, GitError } from '../git.js';
 import { formatCoChangePairs, getCoChangePairs } from '../cochange.js';
+import { formatChangedSymbols, getChangedSymbols, workingTreeReader } from '../changes.js';
 import { formatFileExperts, getFileExperts } from '../experts.js';
 import { formatChangeHotspots, getChangeHotspots } from '../hotspots.js';
 import { formatHubFiles, getHubFiles } from '../hubs.js';
@@ -590,6 +591,40 @@ export async function fileExperts(runtime: Runtime, input: FileExpertsToolInput)
     if (error instanceof GitError || error instanceof UnknownFileError) {
       throw new ToolError(error.message);
     }
+    throw error;
+  }
+}
+
+export interface ChangedSymbolsToolInput {
+  ref?: string | undefined;
+  path?: string | undefined;
+  language?: string | undefined;
+  includeTests?: boolean | undefined;
+}
+
+/** The symbols changed in the working tree (or since a branch point) and how many files call them. */
+export async function changedSymbols(
+  runtime: Runtime,
+  input: ChangedSymbolsToolInput,
+): Promise<string> {
+  if (runtime.root === undefined) {
+    throw new ToolError(
+      'changed_symbols reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+  }
+  try {
+    const diffs = await diffHunks(runtime.root, input.ref);
+    const result = await getChangedSymbols(runtime.store, runtime.graph, {
+      diffs,
+      base: input.ref ?? 'HEAD',
+      readFile: workingTreeReader(runtime.root),
+      ...(input.path === undefined ? {} : { path: input.path }),
+      ...(input.language === undefined ? {} : { language: input.language }),
+      ...(input.includeTests === undefined ? {} : { includeTests: input.includeTests }),
+    });
+    return formatChangedSymbols(result);
+  } catch (error) {
+    if (error instanceof GitError) throw new ToolError(error.message);
     throw error;
   }
 }
