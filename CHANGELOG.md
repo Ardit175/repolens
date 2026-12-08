@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.20.0](https://github.com/Ardit175/repolens/compare/repolens-v0.19.0...repolens-v0.20.0) (2026-12-07)
+
+
+### Features
+
+* add file experts from git history ([bb95a13](https://github.com/Ardit175/repolens/commit/bb95a13c52aa177b661e98fcd32f3a1742c94e46))
+* add repolens experts ([1bcb7ea](https://github.com/Ardit175/repolens/commit/1bcb7ea63e7120db81f9ac89548892ed7b67bfb9))
+* add the file_experts MCP tool ([044ee13](https://github.com/Ardit175/repolens/commit/044ee136dd0fea888175f82be1ad72fa299719a3))
+* rank the authors of a file or directory from git history ([b98ccdd](https://github.com/Ardit175/repolens/commit/b98ccdd9e377d2e8afb93c43659494dd60349885))
+* read the author and line counts of each commit from git history ([5b6e2fe](https://github.com/Ardit175/repolens/commit/5b6e2feb64a1e368df5a58b14ad120c0855a0355))
+
 ## [0.19.0](https://github.com/Ardit175/repolens/compare/repolens-v0.18.0...repolens-v0.19.0) (2026-12-06)
 
 
