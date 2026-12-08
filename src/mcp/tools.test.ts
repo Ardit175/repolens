@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Runtime } from '../runtime.js';
-import { seededRuntime } from './fixtures.js';
+import { SOURCES, seededRuntime } from './fixtures.js';
 import { InMemoryGraphStore } from '../graph/store.js';
 import type { GraphEdge } from '../graph/types.js';
 import {
@@ -12,6 +12,7 @@ import {
   callGraph,
   changeHotspots,
   changeImpact,
+  changedSymbols,
   coChangePairs,
   fileContext,
   fileDependencies,
@@ -588,6 +589,65 @@ describe('coChangePairs', () => {
       expect(await coChangePairs(withRoot, { language: 'rust' })).toContain(
         'No indexed files that match the filters',
       );
+    });
+  });
+});
+
+describe('changedSymbols', () => {
+  it('raises a ToolError without a repository root', async () => {
+    const bare = await seededRuntime();
+    await expect(changedSymbols(bare, {})).rejects.toThrow(ToolError);
+    await expect(changedSymbols(bare, {})).rejects.toThrow('changed_symbols reads git history');
+  });
+
+  it('turns a git failure into a ToolError', async () => {
+    const notRepo = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+    try {
+      const withRoot = { ...(await seededRuntime()), root: notRepo };
+      await expect(changedSymbols(withRoot, {})).rejects.toThrow(ToolError);
+      await expect(changedSymbols(withRoot, {})).rejects.toThrow('not inside a git repository');
+    } finally {
+      rmSync(notRepo, { recursive: true, force: true });
+    }
+  });
+
+  describe('with a git checkout', () => {
+    let repo: string;
+    let withRoot: Runtime;
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@t', ...args], {
+        stdio: 'ignore',
+      });
+
+    beforeAll(async () => {
+      repo = mkdtempSync(path.join(tmpdir(), 'repolens-changes-'));
+      execFileSync('git', ['-C', repo, 'init', '-q', '-b', 'main']);
+      for (const [file, text] of Object.entries(SOURCES)) {
+        mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+        writeFileSync(path.join(repo, file), text);
+      }
+      git('add', '-A');
+      git('commit', '-m', 'one');
+      withRoot = { ...(await seededRuntime()), root: repo };
+    });
+
+    afterAll(() => {
+      rmSync(repo, { recursive: true, force: true });
+    });
+
+    it('says so when nothing changed', async () => {
+      expect(await changedSymbols(withRoot, {})).toBe('No changes against HEAD.');
+    });
+
+    it('flags a changed file whose chunks no longer match the disk as stale', async () => {
+      writeFileSync(
+        path.join(repo, 'src/db.ts'),
+        SOURCES['src/db.ts']!.replace('connected: true', 'connected: false'),
+      );
+      const text = await changedSymbols(withRoot, { path: 'src/db.ts' });
+      expect(text).toContain('src/db.ts (modified, +1 -1)');
+      expect(text).toContain('index out of date');
+      git('checkout', '--', 'src/db.ts');
     });
   });
 });

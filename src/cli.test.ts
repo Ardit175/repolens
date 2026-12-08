@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildProgram, main, type Deps } from './cli.js';
 import { InMemoryGraphStore } from './graph/store.js';
-import { GitError, type ChurnOptions, type FileChurn } from './git.js';
+import { diffHunks, GitError, type ChurnOptions, type FileChurn } from './git.js';
 import { resolveIndexName, type IndexInfo } from './indexes.js';
 import type { Runtime } from './runtime.js';
 import { InMemoryVectorStore } from './store/index.js';
@@ -214,6 +214,7 @@ describe('repolens index, search and doctor with a store', () => {
         createEmbeddings: () => embeddings,
         listIndexes: async () => indexInfos,
         changedFiles,
+        diffHunks,
         fileChurn,
         dropIndex,
         serve,
@@ -340,6 +341,7 @@ describe('repolens index, search and doctor with a store', () => {
       createEmbeddings: () => new FakeEmbeddingProvider(),
       listIndexes: async () => indexInfos,
       changedFiles,
+      diffHunks,
       fileChurn,
       dropIndex,
       serve,
@@ -365,6 +367,7 @@ describe('repolens index, search and doctor with a store', () => {
       createEmbeddings: () => new FakeEmbeddingProvider(),
       listIndexes: async () => indexInfos,
       changedFiles,
+      diffHunks,
       fileChurn,
       dropIndex,
       serve,
@@ -1252,6 +1255,133 @@ describe('repolens index, search and doctor with a store', () => {
     });
   });
 
+  describe('changes', () => {
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@t', ...args], {
+        stdio: 'ignore',
+      });
+    const ADD = 'export function add(a: number, b: number): number {\n  return a + b;\n}\n';
+    const CALLER =
+      "import { add } from './a.js';\nexport function total() {\n  return add(1, 2);\n}\n";
+
+    /** Commits src/a.ts and src/b.ts (b calls add), edits add on disk and re-indexes. */
+    async function editedRepo() {
+      const { deps } = memory();
+      execFileSync('git', ['-C', dir, 'init', '-q', '-b', 'main']);
+      write('src/a.ts', ADD);
+      write('src/b.ts', CALLER);
+      write('lib/c.py', 'def other():\n    return 1\n');
+      git('add', '-A');
+      git('commit', '-m', 'one');
+      write('src/a.ts', ADD.replace('a + b', 'a + b + 1'));
+      await runWith(deps, 'index', dir);
+      out = '';
+      return deps;
+    }
+
+    it('lists the changed symbols with their callers', async () => {
+      const deps = await editedRepo();
+      await runWith(deps, 'changes', '--root', dir);
+      expect(err).toBe('');
+      expect(out).toContain(
+        'Changed symbols against HEAD: 1 file, 1 symbol (0 added, 1 modified, 0 removed)',
+      );
+      expect(out).toContain('src/a.ts');
+      expect(out).toContain(
+        'add (function) lines 1-3  modified, 1 changed line  1 call site in 1 file',
+      );
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it('--json prints the result and defaults the root to the working directory', async () => {
+      const deps = await editedRepo();
+      write('notes/new.ts', 'export const unindexed = 1;\n');
+      const cwd = process.cwd();
+      process.chdir(dir);
+      try {
+        await runWith(deps, 'changes', '--json');
+      } finally {
+        process.chdir(cwd);
+      }
+      const result = JSON.parse(out) as {
+        base: string;
+        files: {
+          path: string;
+          stale: boolean;
+          symbols: { name: string; change: string; callSites: number }[];
+        }[];
+        unindexed: string[];
+      };
+      expect(result.base).toBe('HEAD');
+      expect(result.files).toHaveLength(1);
+      expect(result.files[0]).toMatchObject({ path: 'src/a.ts', stale: false });
+      expect(result.files[0]!.symbols).toMatchObject([
+        { name: 'add', change: 'modified', callSites: 1 },
+      ]);
+      expect(result.unindexed).toEqual(['notes/new.ts']);
+    });
+
+    it('--path and --language filter the files', async () => {
+      const deps = await editedRepo();
+      write('lib/c.py', 'def other():\n    return 2\n');
+      await runWith(deps, 'index', dir);
+      out = '';
+      await runWith(deps, 'changes', '--root', dir, '--path', 'lib/');
+      expect(out).toContain('1 file, 1 symbol');
+      expect(out).toContain('lib/c.py');
+      expect(out).not.toContain('src/a.ts');
+      out = '';
+      await runWith(deps, 'changes', '--root', dir, '--language', 'typescript');
+      expect(out).toContain('src/a.ts');
+      expect(out).not.toContain('lib/c.py');
+      out = '';
+      await runWith(deps, 'changes', '--root', dir, '--path', 'nowhere/');
+      expect(out).toContain('No changed files against HEAD match the filters.');
+    });
+
+    it('--include-tests reports changed test files', async () => {
+      const deps = await editedRepo();
+      write('src/a.test.ts', 'export function checks() {\n  return 1;\n}\n');
+      await runWith(deps, 'index', dir);
+      out = '';
+      await runWith(deps, 'changes', '--root', dir);
+      expect(out).toContain('1 test file skipped');
+      out = '';
+      await runWith(deps, 'changes', '--root', dir, '--include-tests');
+      expect(out).toContain('src/a.test.ts');
+    });
+
+    it('compares against the merge base with a ref', async () => {
+      const deps = await editedRepo();
+      git('checkout', '-q', '-b', 'topic');
+      git('add', '-A');
+      git('commit', '-m', 'edit add');
+      await runWith(deps, 'changes', '--root', dir);
+      expect(out).toContain('No changes against HEAD.');
+      out = '';
+      await runWith(deps, 'changes', 'main', '--root', dir);
+      expect(out).toContain('Changed symbols against main: 1 file, 1 symbol');
+      expect(out).toContain(
+        'add (function) lines 1-3  modified, 1 changed line  1 call site in 1 file',
+      );
+    });
+
+    it('reports an unknown ref and exits 1', async () => {
+      const deps = await editedRepo();
+      await runWith(deps, 'changes', 'no-such-ref', '--root', dir);
+      expect(err).toMatch(/^error: .*no-such-ref/);
+      expect(out).toBe('');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('reports a directory that is not a git repository and exits 1', async () => {
+      const { deps } = memory();
+      await runWith(deps, 'changes', '--root', dir);
+      expect(err).toBe(`error: ${dir} is not inside a git repository\n`);
+      expect(process.exitCode).toBe(1);
+    });
+  });
+
   it('serve --root gives the served runtime the checkout, and --watch does when --root is absent', async () => {
     const { deps } = memory();
     const seen: (Runtime | undefined)[] = [];
@@ -1574,6 +1704,7 @@ describe('repolens index, search and doctor with a store', () => {
       ['hotspots', () => ['hotspots']],
       ['cochange', () => ['cochange']],
       ['experts', () => ['experts']],
+      ['changes', (d: string) => ['changes', '--root', d]],
       ['similar', () => ['similar', 'a.ts']],
       ['duplicates', () => ['duplicates']],
       ['outline', () => ['outline']],

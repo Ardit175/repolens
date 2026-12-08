@@ -5,7 +5,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { seededRuntime } from './fixtures.js';
+import { chunkFile } from '../chunker/index.js';
+import { chunkId } from '../store/index.js';
+import { FakeEmbeddingProvider } from '../testing.js';
+import { SOURCES, seededRuntime } from './fixtures.js';
 import { createServer } from './server.js';
 
 let client: Client;
@@ -34,7 +37,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the twenty tools with schemas', async () => {
+  it('identifies itself and advertises the twenty-one tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -42,6 +45,7 @@ describe('repolens MCP server', () => {
       'call_graph',
       'change_hotspots',
       'change_impact',
+      'changed_symbols',
       'co_change_pairs',
       'duplicate_code',
       'file_context',
@@ -534,6 +538,104 @@ describe('repolens MCP server', () => {
         await client.close();
         await connect(false, notRepo);
         const result = await call('file_experts', {});
+        expect(result.isError).toBe(true);
+        expect(result.text).toContain('is not inside a git repository');
+      } finally {
+        rmSync(notRepo, { recursive: true, force: true });
+      }
+    });
+  });
+
+  it('changed_symbols needs the repository checkout and validates its input', async () => {
+    const missing = await call('changed_symbols', {});
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toBe(
+      'changed_symbols reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+    for (const bad of [
+      { ref: '' },
+      { ref: '--output=x' },
+      { ref: 5 },
+      { path: '' },
+      { language: '' },
+      { includeTests: 'yes' },
+    ]) {
+      expect((await call('changed_symbols', bad)).isError).toBe(true);
+    }
+  });
+
+  describe('changed_symbols with a git checkout', () => {
+    let repo: string;
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@t', ...args], {
+        stdio: 'ignore',
+      });
+
+    beforeEach(async () => {
+      repo = mkdtempSync(path.join(tmpdir(), 'repolens-changes-'));
+      execFileSync('git', ['-C', repo, 'init', '-q', '-b', 'main']);
+      for (const [file, text] of Object.entries(SOURCES)) {
+        mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+        writeFileSync(path.join(repo, file), text);
+      }
+      git('add', '-A');
+      git('commit', '-m', 'one');
+      const edited = SOURCES['src/db.ts']!.replace('connected: true', 'connected: false');
+      writeFileSync(path.join(repo, 'src/db.ts'), edited);
+      writeFileSync(path.join(repo, 'src/new.ts'), 'export const fresh = 1;\n');
+      const runtime = await seededRuntime();
+      runtime.root = repo;
+      await runtime.store.deleteByPath('src/db.ts');
+      const embeddings = new FakeEmbeddingProvider();
+      const chunks = await chunkFile('src/db.ts', 'typescript', edited);
+      const vectors = await embeddings.embed(chunks.map((c) => c.content));
+      await runtime.store.upsert(
+        chunks.map((chunk, i) => ({ id: chunkId(chunk), chunk, vector: vectors[i]! })),
+      );
+      await client.close();
+      const server = createServer(runtime, '1.2.3');
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+      client = new Client({ name: 'test', version: '0' });
+      await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+    });
+
+    afterEach(() => {
+      rmSync(repo, { recursive: true, force: true });
+    });
+
+    it('lists the modified symbol, its call sites and unindexed files', async () => {
+      const { isError, text } = await call('changed_symbols', {});
+      expect(isError).toBe(false);
+      expect(text).toContain('Changed symbols against HEAD: 1 file, 1 symbol');
+      expect(text).toContain('src/db.ts (modified, +1 -1)');
+      expect(text).toContain('openDatabase (function)');
+      expect(text).toContain('modified, 1 changed line  2 call sites in 2 files');
+      expect(text).toContain('Not indexed: src/new.ts');
+      expect(text).not.toContain('index out of date');
+    });
+
+    it('applies the path and language filters', async () => {
+      const python = await call('changed_symbols', { language: 'python' });
+      expect(python.isError).toBe(false);
+      expect(python.text).not.toContain('openDatabase');
+      const other = await call('changed_symbols', { path: 'scripts/', includeTests: true });
+      expect(other.text).not.toContain('openDatabase');
+    });
+
+    it('compares against a ref and reports an unknown ref as a tool error', async () => {
+      const committed = await call('changed_symbols', { ref: 'main' });
+      expect(committed.text).toContain('Changed symbols against main: 1 file, 1 symbol');
+      const unknown = await call('changed_symbols', { ref: 'no-such-ref' });
+      expect(unknown.isError).toBe(true);
+      expect(unknown.text).toContain('no-such-ref');
+    });
+
+    it('returns a non-repository root as a tool error', async () => {
+      const notRepo = mkdtempSync(path.join(tmpdir(), 'repolens-nogit-'));
+      try {
+        await client.close();
+        await connect(false, notRepo);
+        const result = await call('changed_symbols', {});
         expect(result.isError).toBe(true);
         expect(result.text).toContain('is not inside a git repository');
       } finally {
