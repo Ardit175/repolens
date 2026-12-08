@@ -41,10 +41,13 @@ import {
   authorCommits,
   changedFiles,
   commitFiles,
+  diffHunks,
   fileChurn,
   type ChurnOptions,
   type FileChurn,
+  type FileDiff,
 } from './git.js';
+import { formatChangedSymbols, getChangedSymbols, workingTreeReader } from './changes.js';
 import { formatFileExperts, getFileExperts, MAX_EXPERTS_LIMIT } from './experts.js';
 import {
   DEFAULT_MIN_COUPLING,
@@ -99,6 +102,7 @@ export interface Deps {
   createRuntime: (index?: string) => Runtime;
   listIndexes: () => Promise<IndexInfo[]>;
   changedFiles: (root: string, ref?: string) => Promise<string[]>;
+  diffHunks: (root: string, ref?: string) => Promise<FileDiff[]>;
   fileChurn: (root: string, options?: ChurnOptions) => Promise<FileChurn[]>;
   dropIndex: (name: string) => Promise<{ chunks: boolean; graph: boolean }>;
   createEmbeddings: () => EmbeddingProvider;
@@ -111,6 +115,7 @@ const defaultDeps: Deps = {
   createRuntime: (index) => createRuntime(process.env, index === undefined ? {} : { index }),
   listIndexes: () => listIndexes(qdrantConnection()),
   changedFiles,
+  diffHunks,
   fileChurn,
   dropIndex: (name) => dropIndex(qdrantConnection(), name),
   createEmbeddings: () => createEmbeddingProvider(),
@@ -533,7 +538,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       .option('--watch <path>', 'index this directory first and keep the index fresh while serving')
       .option(
         '--root <path>',
-        'repository checkout the index was built from, used by change_hotspots, co_change_pairs and file_experts',
+        'repository checkout the index was built from, used by change_hotspots, co_change_pairs, file_experts and changed_symbols',
       ),
   ).action(async (options: { watch?: string; root?: string; index?: string }) => {
     try {
@@ -1013,6 +1018,50 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         });
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatCoChangePairs(result)) + '\n',
+        );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('changes')
+      .description(
+        'List the symbols changed in the working tree (or since the merge base with <ref>) and how many files call them',
+      )
+      .argument('[ref]', 'branch or commit to compare against the merge base of; default HEAD')
+      .option('--root <path>', 'indexed repository root', '.')
+      .option('--path <path>', 'only this file or directory, e.g. src/auth.ts or src/')
+      .option('--language <lang>', 'only files in this language, e.g. typescript')
+      .option('--include-tests', 'also report changed test files')
+      .option('--json', 'print the changed symbols as JSON'),
+  ).action(
+    async (
+      ref: string | undefined,
+      options: {
+        root: string;
+        path?: string;
+        language?: string;
+        includeTests?: boolean;
+        json?: boolean;
+        index?: string;
+      },
+    ) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const diffs = await deps.diffHunks(options.root, ref);
+        const result = await getChangedSymbols(store, graph, {
+          diffs,
+          base: ref ?? 'HEAD',
+          readFile: workingTreeReader(options.root),
+          ...(options.path === undefined ? {} : { path: options.path }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(options.includeTests === true ? { includeTests: true } : {}),
+        });
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatChangedSymbols(result)) + '\n',
         );
       } catch (error) {
         fail(io, error);
