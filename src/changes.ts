@@ -3,6 +3,7 @@ import path from 'node:path';
 import { isTestFile } from './affected-tests.js';
 import type { Chunk, SymbolKind } from './chunker/types.js';
 import { normalisePath, toDirectoryPrefix } from './deps.js';
+import { chunkFile } from './chunker/index.js';
 import type { FileDiff, LineRange } from './git.js';
 import type { GraphStore } from './graph/types.js';
 import { MAX_CALL_EDGES } from './impact.js';
@@ -21,6 +22,8 @@ export interface ChangedSymbol {
   change: SymbolChange;
   /** Changed lines attributed to this symbol (added/replaced lines plus pure-deletion points). */
   changedLines: number;
+  /** Set for a symbol removed from a file that still exists: `startLine` and `endLine` are lines of the base version. */
+  base?: true;
   /** Calls to this symbol's name from other indexed files (matched by name only), and the distinct files they are in. */
   callSites: number;
   callerFiles: number;
@@ -35,7 +38,7 @@ export interface ChangedFile {
   binary: boolean;
   /** In source order. */
   symbols: ChangedSymbol[];
-  /** Changed lines not inside any symbol chunk (imports, top-level code, removed symbols). */
+  /** Changed lines not inside any symbol chunk (imports, top-level code, pure deletions the base version could not place). */
   outsideSymbols: number;
   /** True when the indexed chunks do not match the file on disk, so line ranges may be off: re-index. */
   stale: boolean;
@@ -66,6 +69,8 @@ export interface ChangedSymbolsInput {
   includeTests?: boolean;
   /** Reads a working-tree file relative to the index root; undefined when it does not exist. Used for the stale check. */
   readFile: (path: string) => Promise<string | undefined>;
+  /** Reads a file at the diff base (path relative to the index root); undefined when it does not exist there. When absent, symbols removed from files that still exist are not named. */
+  readBaseFile?: (path: string) => Promise<string | undefined>;
 }
 
 /** Reads files under `root` as the `readFile` of `ChangedSymbolsInput`: undefined for a missing file or a directory. */
@@ -87,7 +92,7 @@ export const MAX_CHANGED_SYMBOLS = 300;
 const CHUNK_LIMIT = 1000;
 const MAX_UNINDEXED_LISTED = 20;
 const CHANGES_NOTE =
-  'Call sites match by symbol name and may be unrelated. Symbols removed from a file that still exists show up as lines outside symbols.';
+  'Call sites match by symbol name and may be unrelated. Symbols removed from a file that still exists are named from its base version when git can read it; a pure deletion also counts as one line at its position.';
 
 interface Segment {
   start: number;
@@ -152,6 +157,55 @@ function attribute(symbols: Chunk[], diff: FileDiff): Attribution {
   return { lines, outside };
 }
 
+function symbolKey(chunk: Chunk): string {
+  return JSON.stringify([chunk.kind, chunk.parent ?? null, chunk.name]);
+}
+
+/**
+ * The symbols of the base version of a file that no longer exist. Old symbols with a line in
+ * `removed` are candidates; per identity key (kind, parent, name) as many candidates are taken as
+ * the base has more symbols with that key than the current file, those with the most removed lines
+ * first. Each is paired with the number of its lines that were removed.
+ */
+function removedSymbols(
+  old: Chunk[],
+  current: Chunk[],
+  removed: LineRange[],
+): Array<{ chunk: Chunk; lines: number }> {
+  const currentCount = new Map<string, number>();
+  for (const chunk of current) {
+    const key = symbolKey(chunk);
+    currentCount.set(key, (currentCount.get(key) ?? 0) + 1);
+  }
+  const oldCount = new Map<string, number>();
+  for (const chunk of old) {
+    const key = symbolKey(chunk);
+    oldCount.set(key, (oldCount.get(key) ?? 0) + 1);
+  }
+  const candidates = new Map<string, Array<{ chunk: Chunk; lines: number }>>();
+  for (const chunk of old) {
+    let lines = 0;
+    for (const range of removed) {
+      lines += Math.max(
+        0,
+        Math.min(range.end, chunk.endLine) - Math.max(range.start, chunk.startLine) + 1,
+      );
+    }
+    if (lines === 0) continue;
+    const key = symbolKey(chunk);
+    candidates.set(key, [...(candidates.get(key) ?? []), { chunk, lines }]);
+  }
+  const result: Array<{ chunk: Chunk; lines: number }> = [];
+  for (const [key, group] of candidates) {
+    const missing = Math.max(0, (oldCount.get(key) ?? 0) - (currentCount.get(key) ?? 0));
+    const ranked = [...group].sort(
+      (a, b) => b.lines - a.lines || a.chunk.startLine - b.chunk.startLine,
+    );
+    result.push(...ranked.slice(0, missing));
+  }
+  return result;
+}
+
 function covers(ranges: LineRange[], chunk: Chunk): boolean {
   return ranges.some((range) => range.start <= chunk.startLine && range.end >= chunk.endLine);
 }
@@ -193,6 +247,12 @@ function matchesPath(file: string, filter: string): boolean {
  *   later start on a tie), so a class is only listed when lines outside its methods changed. A
  *   pure deletion after line `n` counts as one changed line for the innermost symbol that spans
  *   lines `n` and `n + 1`; with no such symbol it counts as a line outside symbols.
+ * - A symbol deleted from a file that still exists is found in the base version: when
+ *   `readBaseFile` is given and the file is modified with removed lines, the base text is chunked
+ *   and each old symbol with at least one removed line is a candidate. Symbols are matched with
+ *   the current ones as a multiset by kind, parent and name, so a renamed symbol is the new name
+ *   added or modified plus the old name removed, and a symbol moved within the file is not
+ *   removed. Removed symbols carry `base: true` because their lines are lines of the base version.
  * - A symbol is `added` when its file is new or all its lines changed, otherwise `modified`. For a
  *   deleted file that is still indexed every symbol is `removed`; a deleted file that is not
  *   indexed goes to `unindexed`.
@@ -300,6 +360,21 @@ export async function getChangedSymbols(
       const change = diff.status === 'added' || covers(diff.changed, chunk) ? 'added' : 'modified';
       file.symbols.push(await describe(chunk, change, changedLines));
     }
+    if (input.readBaseFile !== undefined && diff.status === 'modified' && diff.removed.length > 0) {
+      const baseText = await input.readBaseFile(diff.path);
+      if (baseText !== undefined) {
+        const indexed = chunks[0]!.language;
+        const old = (
+          await chunkFile(diff.path, indexed === 'unknown' ? undefined : indexed, baseText)
+        ).filter((chunk) => chunk.kind !== 'file');
+        for (const { chunk, lines: removedLines } of removedSymbols(old, symbols, diff.removed)) {
+          file.symbols.push({ ...(await describe(chunk, 'removed', removedLines)), base: true });
+        }
+        file.symbols.sort(
+          (a, b) => a.startLine - b.startLine || b.endLine - a.endLine || compare(a.name, b.name),
+        );
+      }
+    }
     all.push(file);
   }
 
@@ -346,8 +421,9 @@ function describeSymbol(symbol: ChangedSymbol): string {
     symbol.callSites === 0
       ? 'no call sites from other files'
       : `${plural(symbol.callSites, 'call site')} in ${plural(symbol.callerFiles, 'file')}`;
+  const where = symbol.base === true ? ' in base' : '';
   return (
-    `  ${name} (${symbol.kind}) lines ${symbol.startLine}-${symbol.endLine}  ` +
+    `  ${name} (${symbol.kind}) lines ${symbol.startLine}-${symbol.endLine}${where}  ` +
     `${symbol.change}, ${plural(symbol.changedLines, 'changed line')}  ${sites}`
   );
 }

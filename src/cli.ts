@@ -41,6 +41,7 @@ import {
   authorCommits,
   changedFiles,
   commitFiles,
+  baseFileReader,
   diffHunks,
   fileChurn,
   type ChurnOptions,
@@ -103,6 +104,7 @@ export interface Deps {
   listIndexes: () => Promise<IndexInfo[]>;
   changedFiles: (root: string, ref?: string) => Promise<string[]>;
   diffHunks: (root: string, ref?: string) => Promise<FileDiff[]>;
+  baseFileReader: (root: string, ref?: string) => (file: string) => Promise<string | undefined>;
   fileChurn: (root: string, options?: ChurnOptions) => Promise<FileChurn[]>;
   dropIndex: (name: string) => Promise<{ chunks: boolean; graph: boolean }>;
   createEmbeddings: () => EmbeddingProvider;
@@ -116,6 +118,7 @@ const defaultDeps: Deps = {
   listIndexes: () => listIndexes(qdrantConnection()),
   changedFiles,
   diffHunks,
+  baseFileReader,
   fileChurn,
   dropIndex: (name) => dropIndex(qdrantConnection(), name),
   createEmbeddings: () => createEmbeddingProvider(),
@@ -1056,6 +1059,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
           diffs,
           base: ref ?? 'HEAD',
           readFile: workingTreeReader(options.root),
+          readBaseFile: deps.baseFileReader(options.root, ref),
           ...(options.path === undefined ? {} : { path: options.path }),
           ...(options.language === undefined ? {} : { language: options.language }),
           ...(options.includeTests === true ? { includeTests: true } : {}),

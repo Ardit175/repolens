@@ -566,6 +566,7 @@ describe('repolens MCP server', () => {
 
   describe('changed_symbols with a git checkout', () => {
     let repo: string;
+    let runtime: Awaited<ReturnType<typeof seededRuntime>>;
     const git = (...args: string[]) =>
       execFileSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@t', ...args], {
         stdio: 'ignore',
@@ -583,7 +584,7 @@ describe('repolens MCP server', () => {
       const edited = SOURCES['src/db.ts']!.replace('connected: true', 'connected: false');
       writeFileSync(path.join(repo, 'src/db.ts'), edited);
       writeFileSync(path.join(repo, 'src/new.ts'), 'export const fresh = 1;\n');
-      const runtime = await seededRuntime();
+      runtime = await seededRuntime();
       runtime.root = repo;
       await runtime.store.deleteByPath('src/db.ts');
       const embeddings = new FakeEmbeddingProvider();
@@ -612,6 +613,27 @@ describe('repolens MCP server', () => {
       expect(text).toContain('modified, 1 changed line  2 call sites in 2 files');
       expect(text).toContain('Not indexed: src/new.ts');
       expect(text).not.toContain('index out of date');
+    });
+
+    it('names a method deleted from a committed file that still exists, with base lines', async () => {
+      const trimmed = SOURCES['src/auth.ts']!.replace(
+        '  logout(user: string): void {\n    console.log(user);\n  }\n',
+        '',
+      );
+      writeFileSync(path.join(repo, 'src/auth.ts'), trimmed);
+      await runtime.store.deleteByPath('src/auth.ts');
+      const embeddings = new FakeEmbeddingProvider();
+      const chunks = await chunkFile('src/auth.ts', 'typescript', trimmed);
+      const vectors = await embeddings.embed(chunks.map((c) => c.content));
+      await runtime.store.upsert(
+        chunks.map((chunk, i) => ({ id: chunkId(chunk), chunk, vector: vectors[i]! })),
+      );
+      const { isError, text } = await call('changed_symbols', { path: 'src/auth.ts' });
+      expect(isError).toBe(false);
+      expect(text).toContain(
+        'AuthService.logout (method) lines 5-7 in base  removed, 3 changed lines',
+      );
+      expect(text).toContain('(0 added, 0 modified, 1 removed)');
     });
 
     it('applies the path and language filters', async () => {

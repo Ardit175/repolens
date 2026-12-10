@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   authorCommits,
+  baseFileReader,
   changedFiles,
   commitFiles,
   diffHunks,
@@ -712,6 +713,11 @@ describe('parseUnifiedDiff', () => {
           { start: 12, end: 13 },
           { start: 30, end: 30 },
         ],
+        removed: [
+          { start: 3, end: 4 },
+          { start: 20, end: 23 },
+          { start: 30, end: 30 },
+        ],
         removedAfter: [24],
         added: 6,
         deleted: 7,
@@ -737,6 +743,35 @@ describe('parseUnifiedDiff', () => {
     const [file] = parseUnifiedDiff(output);
     expect(file!.changed).toEqual([{ start: 5, end: 8 }]);
     expect(file!.removedAfter).toEqual([0]);
+    expect(file!.removed).toEqual([
+      { start: 1, end: 1 },
+      { start: 6, end: 6 },
+    ]);
+  });
+
+  it('reads base-side ranges: replaced lines, pure additions and omitted counts', () => {
+    const output = [
+      'diff --git a/a.ts b/a.ts',
+      '@@ -4,3 +4,1 @@',
+      '-x',
+      '@@ -9,0 +8,2 @@',
+      '+added',
+      '@@ -12 +13 @@',
+      '-y',
+      '+z',
+      '@@ -13 +14 @@',
+      '-w',
+      '+v',
+    ].join('\n');
+    const [file] = parseUnifiedDiff(output);
+    expect(file!.removed).toEqual([
+      { start: 4, end: 6 },
+      { start: 12, end: 13 },
+    ]);
+    const additions = parseUnifiedDiff(
+      ['diff --git a/b.ts b/b.ts', '@@ -2,0 +3,1 @@', '+n'].join('\n'),
+    );
+    expect(additions[0]!.removed).toEqual([]);
   });
 
   it('reads new and deleted files', () => {
@@ -763,6 +798,7 @@ describe('parseUnifiedDiff', () => {
         path: 'new.ts',
         status: 'added',
         changed: [{ start: 1, end: 3 }],
+        removed: [],
         removedAfter: [],
         added: 3,
         deleted: 0,
@@ -772,6 +808,7 @@ describe('parseUnifiedDiff', () => {
         path: 'old.ts',
         status: 'deleted',
         changed: [],
+        removed: [{ start: 1, end: 2 }],
         removedAfter: [0],
         added: 0,
         deleted: 2,
@@ -797,6 +834,7 @@ describe('parseUnifiedDiff', () => {
         path: 'empty.txt',
         status: 'added',
         changed: [],
+        removed: [],
         removedAfter: [],
         added: 0,
         deleted: 0,
@@ -806,6 +844,7 @@ describe('parseUnifiedDiff', () => {
         path: 'img.png',
         status: 'modified',
         changed: [],
+        removed: [],
         removedAfter: [],
         added: 0,
         deleted: 0,
@@ -979,5 +1018,63 @@ describe('diffHunks', () => {
     renameSync(path.join(repo, 'a.ts'), path.join(repo, 'b.ts'));
     const files = await diffHunks(repo);
     expect(files.map((f) => f.path)).toEqual(['a.ts', 'b.ts']);
+  });
+});
+
+describe('diffHunks removed ranges', () => {
+  it('reports base-side lines of edits and deletions, none for untracked files', async () => {
+    write('a.ts', 'one\ntwo\nthree\nfour\nfive\n');
+    commitAll('init');
+    write('a.ts', 'one\nTWO\nthree\nfive\n');
+    write('new.ts', 'x\n');
+    const files = await diffHunks(repo);
+    expect(files.find((f) => f.path === 'a.ts')!.removed).toEqual([
+      { start: 2, end: 2 },
+      { start: 4, end: 4 },
+    ]);
+    expect(files.find((f) => f.path === 'new.ts')!.removed).toEqual([]);
+  });
+});
+
+describe('baseFileReader', () => {
+  it('reads the HEAD content of a modified file and nothing for new files', async () => {
+    write('a.ts', 'old\n');
+    commitAll('init');
+    write('a.ts', 'new\n');
+    write('fresh.ts', 'x\n');
+    const read = baseFileReader(repo);
+    expect(await read('a.ts')).toBe('old\n');
+    expect(await read('fresh.ts')).toBeUndefined();
+    expect(await read('/etc/passwd')).toBeUndefined();
+  });
+
+  it('returns undefined in a repository without commits', async () => {
+    write('a.ts', 'x\n');
+    expect(await baseFileReader(repo)('a.ts')).toBeUndefined();
+  });
+
+  it('resolves paths relative to a subdirectory root', async () => {
+    write('pkg/a.ts', 'inner\n');
+    write('a.ts', 'outer\n');
+    commitAll('init');
+    write('pkg/a.ts', 'changed\n');
+    expect(await baseFileReader(path.join(repo, 'pkg'))('a.ts')).toBe('inner\n');
+  });
+
+  it('reads from the merge base when a ref is given', async () => {
+    write('a.ts', 'v1\n');
+    commitAll('init');
+    git('branch', 'base');
+    write('a.ts', 'v2\n');
+    commitAll('second');
+    const read = baseFileReader(repo, 'base');
+    expect(await read('a.ts')).toBe('v1\n');
+  });
+
+  it('rejects an unknown ref with a GitError', async () => {
+    write('a.ts', 'v1\n');
+    commitAll('init');
+    await expect(baseFileReader(repo, 'nope')('a.ts')).rejects.toBeInstanceOf(GitError);
+    await expect(baseFileReader(repo, '--evil')('a.ts')).rejects.toBeInstanceOf(GitError);
   });
 });

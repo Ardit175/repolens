@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildProgram, main, type Deps } from './cli.js';
 import { InMemoryGraphStore } from './graph/store.js';
-import { diffHunks, GitError, type ChurnOptions, type FileChurn } from './git.js';
+import { baseFileReader, diffHunks, GitError, type ChurnOptions, type FileChurn } from './git.js';
 import { resolveIndexName, type IndexInfo } from './indexes.js';
 import type { Runtime } from './runtime.js';
 import { InMemoryVectorStore } from './store/index.js';
@@ -215,6 +215,7 @@ describe('repolens index, search and doctor with a store', () => {
         listIndexes: async () => indexInfos,
         changedFiles,
         diffHunks,
+        baseFileReader,
         fileChurn,
         dropIndex,
         serve,
@@ -342,6 +343,7 @@ describe('repolens index, search and doctor with a store', () => {
       listIndexes: async () => indexInfos,
       changedFiles,
       diffHunks,
+      baseFileReader,
       fileChurn,
       dropIndex,
       serve,
@@ -368,6 +370,7 @@ describe('repolens index, search and doctor with a store', () => {
       listIndexes: async () => indexInfos,
       changedFiles,
       diffHunks,
+      baseFileReader,
       fileChurn,
       dropIndex,
       serve,
@@ -1291,6 +1294,19 @@ describe('repolens index, search and doctor with a store', () => {
         'add (function) lines 1-3  modified, 1 changed line  1 call site in 1 file',
       );
       expect(process.exitCode).toBeUndefined();
+    });
+
+    it('names a function deleted from a file that still exists, in base lines', async () => {
+      const deps = await editedRepo();
+      write('src/a.ts', ADD + 'export function extra() {\n  return 0;\n}\n');
+      git('add', '-A');
+      git('commit', '-m', 'two');
+      write('src/a.ts', ADD);
+      await runWith(deps, 'index', dir);
+      out = '';
+      await runWith(deps, 'changes', '--root', dir);
+      expect(err).toBe('');
+      expect(out).toContain('extra (function) lines 4-6 in base  removed, 3 changed lines');
     });
 
     it('--json prints the result and defaults the root to the working directory', async () => {

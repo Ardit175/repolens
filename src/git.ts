@@ -285,7 +285,7 @@ export async function authorCommits(
   return parseAuthorLog(await historyLog(root, options, '--numstat', '%x01%H %aI %aN'));
 }
 
-/** 1-based inclusive line range on the new (working tree) side of a diff. */
+/** 1-based inclusive line range: on the new (working tree) side of a diff unless a field says it is the base side. */
 export interface LineRange {
   start: number;
   end: number;
@@ -298,6 +298,8 @@ export interface FileDiff {
   status: 'added' | 'modified' | 'deleted';
   /** New-side ranges of added or replaced lines, sorted, merged when adjacent. Empty for deleted and binary files. */
   changed: LineRange[];
+  /** Base-side ranges of deleted or replaced lines, sorted, merged when adjacent. Empty for added and untracked files. */
+  removed: LineRange[];
   /** Pure deletions (old lines removed, nothing added in their place): the new-side line after which they were removed (0 = before line 1). Sorted, unique. */
   removedAfter: number[];
   /** Lines added. */
@@ -377,10 +379,12 @@ export function parseUnifiedDiff(output: string): FileDiff[] {
   const files: FileDiff[] = [];
   let current: FileDiff | undefined;
   let ranges: LineRange[] = [];
+  let oldRanges: LineRange[] = [];
   let hunks = 0;
   const finish = (): void => {
     if (current === undefined) return;
     current.changed = mergeRanges(ranges);
+    current.removed = mergeRanges(oldRanges);
     current.removedAfter = [...new Set(current.removedAfter)].sort((a, b) => a - b);
     if (hunks > 0 || current.binary || current.status !== 'modified') files.push(current);
     current = undefined;
@@ -389,11 +393,13 @@ export function parseUnifiedDiff(output: string): FileDiff[] {
     if (line.startsWith('diff --git ')) {
       finish();
       ranges = [];
+      oldRanges = [];
       hunks = 0;
       current = {
         path: headerPath(line.slice('diff --git '.length)).replaceAll('\\', '/'),
         status: 'modified',
         changed: [],
+        removed: [],
         removedAfter: [],
         added: 0,
         deleted: 0,
@@ -408,12 +414,14 @@ export function parseUnifiedDiff(output: string): FileDiff[] {
     } else if (line.startsWith('Binary files ')) {
       current.binary = true;
     } else if (line.startsWith('@@ ')) {
-      const match = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
       if (match === null) continue;
       hunks++;
-      const removed = match[1] === undefined ? 1 : Number(match[1]);
-      const start = Number(match[2]);
-      const added = match[3] === undefined ? 1 : Number(match[3]);
+      const oldStart = Number(match[1]);
+      const removed = match[2] === undefined ? 1 : Number(match[2]);
+      const start = Number(match[3]);
+      const added = match[4] === undefined ? 1 : Number(match[4]);
+      if (removed > 0) oldRanges.push({ start: oldStart, end: oldStart + removed - 1 });
       current.deleted += removed;
       current.added += added;
       if (added === 0) current.removedAfter.push(start);
@@ -444,6 +452,7 @@ async function untrackedDiff(root: string, name: string): Promise<FileDiff | und
     path: name,
     status: 'added',
     changed: [],
+    removed: [],
     removedAfter: [],
     added: 0,
     deleted: 0,
@@ -494,4 +503,28 @@ export async function diffHunks(root: string, ref?: string): Promise<FileDiff[]>
     if (file !== undefined) files.push({ ...file, path: posix });
   }
   return files.sort((a, b) => compare(a.path, b.path));
+}
+
+/**
+ * Reads files as they are at the diff base (HEAD, or the merge base with `ref`), for `FileDiff.removed`
+ * ranges. The base is resolved once, on the first call. The path is posix relative to `root`, as in
+ * `FileDiff.path`. Returns undefined when the repository has no commits, the path does not exist at
+ * the base, or the path is absolute; an unknown `ref` throws a GitError.
+ */
+export function baseFileReader(
+  root: string,
+  ref?: string,
+): (file: string) => Promise<string | undefined> {
+  let base: Promise<string | undefined> | undefined;
+  return async (file) => {
+    if (path.posix.isAbsolute(file) || path.win32.isAbsolute(file)) return undefined;
+    base ??= diffBase(root, ref);
+    const commit = await base;
+    if (commit === undefined) return undefined;
+    try {
+      return await git(root, ['show', `${commit}:./${file}`]);
+    } catch {
+      return undefined;
+    }
+  };
 }
