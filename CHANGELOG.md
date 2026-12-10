@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.21.0](https://github.com/Ardit175/repolens/compare/repolens-v0.20.0...repolens-v0.21.0) (2026-12-10)
+
+
+### Features
+
+* add changed symbols from the git diff ([a474050](https://github.com/Ardit175/repolens/commit/a474050200a4575e0b0b0ddcd620ffa22475c66f))
+* add repolens changes ([0ba8daa](https://github.com/Ardit175/repolens/commit/0ba8daa807c4bf0af0ceca28925e95f5e1b83bc3))
+* add the changed_symbols MCP tool ([27d2eff](https://github.com/Ardit175/repolens/commit/27d2eff0be183c641fb31ec1bd1f93de5c72b9f5))
+* map a git diff onto the indexed symbols it changes ([af57c08](https://github.com/Ardit175/repolens/commit/af57c081448bdabb181241630ba0b1af44d7b78f))
+* name symbols removed from files that still exist ([dc5ca59](https://github.com/Ardit175/repolens/commit/dc5ca595e5603c69323c98e7b3984922e8372dd9))
+* name symbols removed from files that still exist ([a35c2bc](https://github.com/Ardit175/repolens/commit/a35c2bc7744f17f456b11c5056b965bff9562a11))
+* read line-level changes of the working tree from git diff ([fd511c7](https://github.com/Ardit175/repolens/commit/fd511c7070dea083c3c7c122b3a6484998f0ca46))
+
 ## [0.20.0](https://github.com/Ardit175/repolens/compare/repolens-v0.19.0...repolens-v0.20.0) (2026-12-07)
 
 
