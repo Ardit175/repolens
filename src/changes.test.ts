@@ -100,6 +100,7 @@ function diff(path: string, changed: Array<[number, number]>, extra: Partial<Fil
     path,
     status: 'modified',
     changed: ranges,
+    removed: [],
     removedAfter: [],
     added,
     deleted: 0,
@@ -425,7 +426,7 @@ describe('formatChangedSymbols', () => {
         '  + 2 changed lines outside symbols',
         'Not indexed: img.png',
         '1 test file skipped (pass includeTests)',
-        'Call sites match by symbol name and may be unrelated. Symbols removed from a file that still exists show up as lines outside symbols.',
+        'Call sites match by symbol name and may be unrelated. Symbols removed from a file that still exists are named from its base version when git can read it; a pure deletion also counts as one line at its position.',
       ].join('\n'),
     );
   });
@@ -489,5 +490,156 @@ describe('formatChangedSymbols', () => {
     expect(formatChangedSymbols(tests)).toBe(
       'No changed files against HEAD match the filters.\n1 test file skipped (pass includeTests)',
     );
+  });
+});
+
+describe('symbols removed from a file that still exists', () => {
+  const BASE_CLASS = [
+    'export function keep() {',
+    '  return 1;',
+    '}',
+    '',
+    'export class Loader {',
+    '  load() {',
+    '    return 1;',
+    '  }',
+    '',
+    '  save() {',
+    '    return 2;',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+
+  const reader = (text: string | undefined) => async () => text;
+  const range = (start: number, end: number) => [{ start, end }];
+
+  const CURRENT_CLASS: SymbolSpec[] = [
+    { name: 'keep', kind: 'function', start: 1, end: 3 },
+    { name: 'Loader', kind: 'class', start: 5, end: 9 },
+    { name: 'load', kind: 'method', parent: 'Loader', start: 6, end: 8 },
+  ];
+
+  const deletedMethod = () =>
+    diff('src/a.ts', [], { removed: range(9, 12), removedAfter: [8], deleted: 4 });
+
+  it('names a method deleted from a class with base lines, changed lines and callers', async () => {
+    const result = await run(
+      { files: { 'src/a.ts': CURRENT_CLASS, 'src/b.ts': [] }, calls: [['src/b.ts', 'save', 3]] },
+      [deletedMethod()],
+      { readBaseFile: reader(BASE_CLASS) },
+    );
+    const file = result.files[0]!;
+    expect(file.symbols.map((s) => [s.name, s.parent, s.change, s.base])).toEqual([
+      ['Loader', undefined, 'modified', undefined],
+      ['save', 'Loader', 'removed', true],
+    ]);
+    const save = file.symbols.find((s) => s.name === 'save')!;
+    expect(save).toMatchObject({
+      kind: 'method',
+      startLine: 10,
+      endLine: 12,
+      changedLines: 3,
+      callSites: 1,
+      callerFiles: 1,
+    });
+    expect(result.counts).toMatchObject({ removed: 1, callSites: 1 });
+    expect(formatChangedSymbols(result)).toContain(
+      'Loader.save (method) lines 10-12 in base  removed, 3 changed lines  1 call site in 1 file',
+    );
+  });
+
+  it('shows a rename as the new name changed and the old name removed', async () => {
+    const base = 'function oldName() {\n  return 1;\n}\n';
+    const result = await run(
+      { files: { 'src/a.ts': [{ name: 'newName', kind: 'function', start: 1, end: 3 }] } },
+      [diff('src/a.ts', [[1, 3]], { removed: range(1, 3), deleted: 3 })],
+      { readBaseFile: reader(base) },
+    );
+    expect(result.files[0]!.symbols.map((s) => [s.name, s.change])).toEqual([
+      ['newName', 'added'],
+      ['oldName', 'removed'],
+    ]);
+  });
+
+  it('does not report a function moved within the file', async () => {
+    const base = 'function a() {\n  return 1;\n}\n\nfunction b() {\n  return 2;\n}\n';
+    const result = await run(
+      {
+        files: {
+          'src/a.ts': [
+            { name: 'b', kind: 'function', start: 1, end: 3 },
+            { name: 'a', kind: 'function', start: 5, end: 7 },
+          ],
+        },
+      },
+      [diff('src/a.ts', [[1, 7]], { removed: range(1, 7), deleted: 7 })],
+      { readBaseFile: reader(base) },
+    );
+    expect(result.counts.removed).toBe(0);
+    expect(result.files[0]!.symbols.every((s) => s.base === undefined)).toBe(true);
+  });
+
+  it('matches duplicate names as a multiset', async () => {
+    const base = 'function dup() {\n  return 1;\n}\n\nfunction dup() {\n  return 2;\n}\n';
+    const one: SymbolSpec[] = [{ name: 'dup', kind: 'function', start: 1, end: 3 }];
+    const two: SymbolSpec[] = [...one, { name: 'dup', kind: 'function', start: 5, end: 7 }];
+    const removedSecond = diff('src/a.ts', [], { removed: range(4, 7), removedAfter: [3] });
+    const fewer = await run({ files: { 'src/a.ts': one } }, [removedSecond], {
+      readBaseFile: reader(base),
+    });
+    expect(fewer.files[0]!.symbols.filter((s) => s.change === 'removed')).toHaveLength(1);
+    expect(fewer.files[0]!.symbols.find((s) => s.change === 'removed')!.startLine).toBe(5);
+    const same = await run({ files: { 'src/a.ts': two } }, [removedSecond], {
+      readBaseFile: reader(base),
+    });
+    expect(same.counts.removed).toBe(0);
+  });
+
+  it('keeps the old behaviour without a base reader or when the base is unreadable', async () => {
+    const layout = { files: { 'src/a.ts': CURRENT_CLASS } };
+    const without = await run(layout, [deletedMethod()]);
+    expect(without.counts.removed).toBe(0);
+    const missing = await run(layout, [deletedMethod()], { readBaseFile: reader(undefined) });
+    expect(missing.counts.removed).toBe(0);
+  });
+
+  it('skips the base for added files and diffs without removed lines', async () => {
+    let reads = 0;
+    const readBaseFile = async () => {
+      reads++;
+      return BASE_CLASS;
+    };
+    await run({ files: { 'src/a.ts': CURRENT_CLASS } }, [diff('src/a.ts', [[1, 3]])], {
+      readBaseFile,
+    });
+    await run(
+      { files: { 'src/a.ts': CURRENT_CLASS } },
+      [diff('src/a.ts', [[1, 3]], { status: 'added', removed: range(1, 2) })],
+      { readBaseFile },
+    );
+    expect(reads).toBe(0);
+  });
+
+  it('chunks a base file of an unknown language as plain windows and names nothing', async () => {
+    const result = await run(
+      { files: { 'notes.txt': [] } },
+      [diff('notes.txt', [], { removed: range(1, 2), removedAfter: [0] })],
+      { readBaseFile: reader('a\nb\nc\n') },
+    );
+    expect(result.counts.removed).toBe(0);
+  });
+
+  it('still cuts the symbol list and flags truncation', async () => {
+    const total = MAX_CHANGED_SYMBOLS + 1;
+    const base = Array.from({ length: total }, (_, i) => `function f${i}() {}`).join('\n');
+    const result = await run(
+      { files: { 'src/a.ts': [{ name: 'keep', kind: 'function', start: 1, end: 1 }] } },
+      [diff('src/a.ts', [], { removed: range(1, total), removedAfter: [] })],
+      { readBaseFile: reader(base) },
+    );
+    expect(result.counts.removed).toBe(total);
+    expect(result.files[0]!.symbols).toHaveLength(MAX_CHANGED_SYMBOLS);
+    expect(result.truncated).toBe(true);
   });
 });

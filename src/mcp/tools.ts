@@ -13,7 +13,14 @@ import type { Runtime } from '../runtime.js';
 import { describeMatch, searchIndex, type SearchMode } from '../search.js';
 import { formatIndexStatus, getIndexStatus } from '../status.js';
 import { formatSymbolOutline, getSymbolOutline } from '../outline.js';
-import { authorCommits, commitFiles, diffHunks, fileChurn, GitError } from '../git.js';
+import {
+  authorCommits,
+  baseFileReader,
+  commitFiles,
+  diffHunks,
+  fileChurn,
+  GitError,
+} from '../git.js';
 import { formatCoChangePairs, getCoChangePairs } from '../cochange.js';
 import { formatChangedSymbols, getChangedSymbols, workingTreeReader } from '../changes.js';
 import { formatFileExperts, getFileExperts } from '../experts.js';
@@ -618,6 +625,7 @@ export async function changedSymbols(
       diffs,
       base: input.ref ?? 'HEAD',
       readFile: workingTreeReader(runtime.root),
+      readBaseFile: baseFileReader(runtime.root, input.ref),
       ...(input.path === undefined ? {} : { path: input.path }),
       ...(input.language === undefined ? {} : { language: input.language }),
       ...(input.includeTests === undefined ? {} : { includeTests: input.includeTests }),
