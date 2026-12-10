@@ -239,8 +239,8 @@ Lists the functions, methods and classes changed in the working tree, or since t
 Rules:
 
 - A changed line belongs to the innermost symbol that contains it, so a changed method is listed without its class. A class is listed only when one of its own lines changed (a field, a decorator, the signature).
-- A symbol is `added` when all of its lines are new, `removed` when its lines were deleted, and `modified` otherwise. In a file that still exists, a removed symbol is no longer in the index, so its lines count under "outside symbols".
-- Changed lines that are not in any symbol (imports, top-level code) are reported as lines outside symbols. A file that is not in the index is listed under `Not indexed:`.
+- A symbol is `added` when all of its lines are new, `removed` when its lines were deleted, and `modified` otherwise. A symbol deleted from a file that still exists is no longer in the index, so it is found in the base version: the file is read at the base with `git show`, chunked like an indexed file, and the old symbols that lost at least one line are matched against the current ones as a multiset by kind, parent and name. The surplus ones are listed as `removed` with their lines in the base version (`lines 10-12 in base`) and the number of those lines that were deleted, plus call sites from other files, which are the likely breakages. A symbol moved within the file is not removed, and a rename shows as the new name added or modified plus the old name removed. If the base version cannot be read, such symbols are not named.
+- Changed lines that are not in any symbol (imports, top-level code, and a pure deletion that is not inside a symbol) are reported as lines outside symbols. A file that is not in the index is listed under `Not indexed:`.
 - If the indexed chunks of a file do not match the file on disk, the file is marked `index out of date: re-run repolens index` because the line ranges may be off.
 - Call sites are counted from the call graph by symbol name only, in other files, so an unrelated function with the same name is counted too.
 - At most 100 files and 300 symbols are listed; the counts in the header are taken before the cut and the text says when the list was truncated.
@@ -254,7 +254,7 @@ src/auth.ts (modified, +4 -1)
 src/session.ts (modified, +1 -1)
   + 1 changed line outside symbols
 Not indexed: docs/notes.md
-Call sites match by symbol name and may be unrelated. Symbols removed from a file that still exists show up as lines outside symbols.
+Call sites match by symbol name and may be unrelated. Symbols removed from a file that still exists are named from its base version when git can read it; a pure deletion also counts as one line at its position.
 ```
 
 The same output is available from the terminal with `repolens changes [ref] [--root <path>] [--path <path>] [--language <lang>] [--include-tests] [--json] [--index <name>]`, where `--root` (default `.`) is the indexed repository root.
