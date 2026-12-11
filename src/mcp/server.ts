@@ -11,6 +11,7 @@ import { DEFAULT_EXPERTS_LIMIT, MAX_EXPERTS_LIMIT } from '../experts.js';
 import { MAX_IMPACT_DEPTH } from '../impact.js';
 import { OUTLINE_KINDS } from '../outline.js';
 import { MAX_DUPLICATE_GROUPS } from '../duplicates.js';
+import { DEFAULT_REVIEW_LIMIT, MAX_REVIEW_LIMIT } from '../review.js';
 import { MAX_SIMILAR_LIMIT } from '../similar.js';
 import type { Runtime } from '../runtime.js';
 import {
@@ -33,6 +34,7 @@ import {
   MAX_LIST_LIMIT,
   MAX_REFERENCE_LIMIT,
   MAX_SEARCH_RESULTS,
+  reviewSummary,
   searchCode,
   duplicateCode,
   similarCode,
@@ -496,6 +498,54 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => changedSymbols(runtime, input)),
+  );
+
+  server.registerTool(
+    'review_summary',
+    {
+      description:
+        'One review page for a pending change (the working tree, or since the merge base with a branch): the changed symbols that other files call (most callers first), the changed files ranked by how many files import them, and the test files to run. Use it before committing or when reviewing a branch. Reads git, so the server needs --root <path> or --watch <path>, and the index should be current (serve --watch). Calls match by name only. Test files are left out of the symbol lists unless includeTests is set, but changed test files are still listed under the tests to run.',
+      inputSchema: {
+        ref: z
+          .string()
+          .min(1)
+          .max(200)
+          .refine((value) => !value.startsWith('-'), 'must not start with "-"')
+          .optional()
+          .describe(
+            'Compare against the merge base of this branch or commit and HEAD, e.g. "main"; default HEAD (uncommitted changes)',
+          ),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only this file or directory, e.g. "src/auth.ts" or "src/"; default all'),
+        language: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only files in this language, e.g. "typescript"'),
+        includeTests: z.boolean().optional().describe('Include changed test files, default false'),
+        depth: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TESTS_DEPTH)
+          .optional()
+          .describe(`Import levels to follow for affected tests, 1-${MAX_TESTS_DEPTH}, default 3`),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_REVIEW_LIMIT)
+          .optional()
+          .describe(
+            `How many called symbols and files to list, 1-${MAX_REVIEW_LIMIT}, default ${DEFAULT_REVIEW_LIMIT}`,
+          ),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => reviewSummary(runtime, input)),
   );
 
   server.registerTool(

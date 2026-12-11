@@ -23,6 +23,7 @@ import {
 } from '../git.js';
 import { formatCoChangePairs, getCoChangePairs } from '../cochange.js';
 import { formatChangedSymbols, getChangedSymbols, workingTreeReader } from '../changes.js';
+import { formatReviewSummary, getReviewSummary } from '../review.js';
 import { formatFileExperts, getFileExperts } from '../experts.js';
 import { formatChangeHotspots, getChangeHotspots } from '../hotspots.js';
 import { formatHubFiles, getHubFiles } from '../hubs.js';
@@ -633,6 +634,47 @@ export async function changedSymbols(
     return formatChangedSymbols(result);
   } catch (error) {
     if (error instanceof GitError) throw new ToolError(error.message);
+    throw error;
+  }
+}
+
+export interface ReviewSummaryToolInput {
+  ref?: string | undefined;
+  path?: string | undefined;
+  language?: string | undefined;
+  includeTests?: boolean | undefined;
+  depth?: number | undefined;
+  limit?: number | undefined;
+}
+
+/** One review page for a pending change: called symbols, files by importers and tests to run. */
+export async function reviewSummary(
+  runtime: Runtime,
+  input: ReviewSummaryToolInput,
+): Promise<string> {
+  if (runtime.root === undefined) {
+    throw new ToolError(
+      'review_summary reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+  }
+  try {
+    const diffs = await diffHunks(runtime.root, input.ref);
+    const result = await getReviewSummary(runtime.store, runtime.graph, {
+      diffs,
+      base: input.ref ?? 'HEAD',
+      readFile: workingTreeReader(runtime.root),
+      readBaseFile: baseFileReader(runtime.root, input.ref),
+      ...(input.path === undefined ? {} : { path: input.path }),
+      ...(input.language === undefined ? {} : { language: input.language }),
+      ...(input.includeTests === undefined ? {} : { includeTests: input.includeTests }),
+      ...(input.depth === undefined ? {} : { depth: input.depth }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    });
+    return formatReviewSummary(result);
+  } catch (error) {
+    if (error instanceof GitError || error instanceof RangeError) {
+      throw new ToolError(error.message);
+    }
     throw error;
   }
 }

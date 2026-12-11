@@ -13,6 +13,7 @@ import {
   testSubject,
   type AffectedTests,
 } from './affected-tests.js';
+import { loadFileLinks } from './map/links.js';
 import { chunkId, InMemoryVectorStore } from './store/index.js';
 
 interface Layout {
@@ -175,6 +176,13 @@ describe('testSubject and sourceStem', () => {
 });
 
 describe('getAffectedTests', () => {
+  it('gives the same result with preloaded links', async () => {
+    const { store, graph } = await setup(BASE);
+    const links = await loadFileLinks(store, graph);
+    const loaded = await getAffectedTests(store, graph, { paths: ['src/auth.ts'], links });
+    expect(loaded).toEqual(await getAffectedTests(store, graph, { paths: ['src/auth.ts'] }));
+  });
+
   it('picks a direct importer and keeps non-test importers out', async () => {
     const { store, graph } = await setup(BASE);
     const result = await getAffectedTests(store, graph, { paths: ['src/auth.ts'] });

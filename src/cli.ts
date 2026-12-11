@@ -49,6 +49,12 @@ import {
   type FileDiff,
 } from './git.js';
 import { formatChangedSymbols, getChangedSymbols, workingTreeReader } from './changes.js';
+import {
+  DEFAULT_REVIEW_LIMIT,
+  formatReviewSummary,
+  getReviewSummary,
+  MAX_REVIEW_LIMIT,
+} from './review.js';
 import { formatFileExperts, getFileExperts, MAX_EXPERTS_LIMIT } from './experts.js';
 import {
   DEFAULT_MIN_COUPLING,
@@ -183,6 +189,7 @@ const parseHubLimit = parseLimitUpTo(MAX_HUB_LIMIT);
 const parseHotspotLimit = parseLimitUpTo(MAX_HOTSPOT_LIMIT);
 const parseCoChangeLimit = parseLimitUpTo(MAX_COCHANGE_LIMIT);
 const parseExpertsLimit = parseLimitUpTo(MAX_EXPERTS_LIMIT);
+const parseReviewLimit = parseLimitUpTo(MAX_REVIEW_LIMIT);
 
 function parseMinTogether(value: string): number {
   const count = parsePositiveInt(value);
@@ -541,7 +548,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       .option('--watch <path>', 'index this directory first and keep the index fresh while serving')
       .option(
         '--root <path>',
-        'repository checkout the index was built from, used by change_hotspots, co_change_pairs, file_experts and changed_symbols',
+        'repository checkout the index was built from, used by change_hotspots, co_change_pairs, file_experts, changed_symbols and review_summary',
       ),
   ).action(async (options: { watch?: string; root?: string; index?: string }) => {
     try {
@@ -1066,6 +1073,67 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         });
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatChangedSymbols(result)) + '\n',
+        );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('review')
+      .description(
+        'One review page for the working tree (or since the merge base with <ref>): changed symbols that other files call, changed files by importers, and the tests to run',
+      )
+      .argument('[ref]', 'branch or commit to compare against the merge base of; default HEAD')
+      .option('--root <path>', 'indexed repository root', '.')
+      .option('--path <path>', 'only this file or directory, e.g. src/auth.ts or src/')
+      .option('--language <lang>', 'only files in this language, e.g. typescript')
+      .option('--include-tests', 'also report changed test files')
+      .option(
+        '--depth <n>',
+        `import levels to follow for affected tests, 1 to ${MAX_TESTS_DEPTH}`,
+        parseTestsDepth,
+        DEFAULT_TESTS_DEPTH,
+      )
+      .option(
+        '--limit <n>',
+        `how many called symbols and files to list, 1 to ${MAX_REVIEW_LIMIT}`,
+        parseReviewLimit,
+        DEFAULT_REVIEW_LIMIT,
+      )
+      .option('--json', 'print the review summary as JSON'),
+  ).action(
+    async (
+      ref: string | undefined,
+      options: {
+        root: string;
+        path?: string;
+        language?: string;
+        includeTests?: boolean;
+        depth: number;
+        limit: number;
+        json?: boolean;
+        index?: string;
+      },
+    ) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const diffs = await deps.diffHunks(options.root, ref);
+        const result = await getReviewSummary(store, graph, {
+          diffs,
+          base: ref ?? 'HEAD',
+          readFile: workingTreeReader(options.root),
+          readBaseFile: deps.baseFileReader(options.root, ref),
+          depth: options.depth,
+          limit: options.limit,
+          ...(options.path === undefined ? {} : { path: options.path }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(options.includeTests === true ? { includeTests: true } : {}),
+        });
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatReviewSummary(result)) + '\n',
         );
       } catch (error) {
         fail(io, error);

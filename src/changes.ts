@@ -235,6 +235,18 @@ function matchesPath(file: string, filter: string): boolean {
   return file === exact || file.startsWith(toDirectoryPrefix(filter));
 }
 
+/** True when a changed path passes the `path` and `language` filters of the input (tests are not looked at). */
+export function passesFilters(
+  file: string,
+  input: Pick<ChangedSymbolsInput, 'path' | 'language'>,
+): boolean {
+  const languageFilter = input.language?.trim().toLowerCase() ?? '';
+  const language = detectLanguage(file) ?? 'unknown';
+  return (
+    matchesPath(file, input.path ?? '') && (languageFilter === '' || language === languageFilter)
+  );
+}
+
 /**
  * Maps a git diff onto the indexed symbols: which functions, methods and classes changed, how, and
  * how many other files call them.
@@ -270,7 +282,6 @@ export async function getChangedSymbols(
   graph: GraphStore,
   input: ChangedSymbolsInput,
 ): Promise<ChangedSymbols> {
-  const languageFilter = input.language?.trim().toLowerCase() ?? '';
   const edgeCache = new Map<string, Promise<Awaited<ReturnType<GraphStore['findEdges']>>>>();
   let truncated = false;
 
@@ -309,10 +320,7 @@ export async function getChangedSymbols(
 
   for (const diff of [...input.diffs].sort((a, b) => compare(a.path, b.path))) {
     const language = detectLanguage(diff.path) ?? 'unknown';
-    if (
-      !matchesPath(diff.path, input.path ?? '') ||
-      (languageFilter !== '' && language !== languageFilter)
-    ) {
+    if (!passesFilters(diff.path, input)) {
       filteredOut++;
       continue;
     }

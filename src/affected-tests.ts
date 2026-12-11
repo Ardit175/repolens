@@ -3,7 +3,7 @@ import type { GraphStore } from './graph/types.js';
 import { normalisePath, UnknownFileError } from './deps.js';
 import { getChangeImpact, type ChangeImpact } from './impact.js';
 import { detectLanguage, hasKnownExtension } from './language.js';
-import { compare, loadFileLinks } from './map/links.js';
+import { compare, loadFileLinks, type FileLinks } from './map/links.js';
 import type { VectorStore } from './store/types.js';
 
 export type TestReasonKind = 'changed' | 'imports' | 'calls' | 'name';
@@ -45,6 +45,8 @@ export interface AffectedTestsInput {
   depth?: number;
   /** Record paths that are not indexed in `skipped` instead of throwing. Default false. */
   skipUnknown?: boolean;
+  /** Preloaded links from loadFileLinks, so a caller that already has them does not read the index twice. */
+  links?: FileLinks;
 }
 
 export const DEFAULT_TESTS_DEPTH = 3;
@@ -180,7 +182,7 @@ export async function getAffectedTests(
     throw new RangeError(`depth must be an integer from 1 to ${MAX_TESTS_DEPTH}`);
   }
 
-  const links = await loadFileLinks(store, graph);
+  const links = input.links ?? (await loadFileLinks(store, graph));
   const indexedTests = [...links.indexed]
     .filter(isTestFile)
     .sort(compare)
@@ -278,7 +280,7 @@ function plural(count: number, singular: string, many = `${singular}s`): string 
   return `${count} ${count === 1 ? singular : many}`;
 }
 
-function describeReason(reason: TestReason): string {
+export function describeReason(reason: TestReason): string {
   switch (reason.kind) {
     case 'changed':
       return 'is a changed file';

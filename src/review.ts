@@ -1,0 +1,273 @@
+import {
+  DEFAULT_TESTS_DEPTH,
+  describeReason,
+  getAffectedTests,
+  MAX_CHANGED_FILES,
+  MAX_TESTS_DEPTH,
+  type AffectedTest,
+} from './affected-tests.js';
+import type { SymbolKind } from './chunker/types.js';
+import {
+  getChangedSymbols,
+  passesFilters,
+  type ChangedFile,
+  type ChangedSymbols,
+  type ChangedSymbolsInput,
+  type SymbolChange,
+} from './changes.js';
+import type { GraphStore } from './graph/types.js';
+import { importerCounts } from './hubs.js';
+import { compare, loadFileLinks } from './map/links.js';
+import type { VectorStore } from './store/types.js';
+
+export interface ReviewSymbol {
+  path: string;
+  name: string;
+  parent?: string;
+  kind: SymbolKind;
+  change: SymbolChange;
+  startLine: number;
+  endLine: number;
+  /** Set for a symbol removed from a file that still exists: the lines are lines of the base version. */
+  base?: true;
+  changedLines: number;
+  callSites: number;
+  callerFiles: number;
+}
+
+export interface ReviewFile {
+  path: string;
+  status: ChangedFile['status'];
+  added: number;
+  deleted: number;
+  /** Changed symbols in this file. */
+  symbols: number;
+  /** Indexed non-test files that import this file directly (importerCounts with includeTests false). */
+  importers: number;
+  stale: boolean;
+}
+
+export interface ReviewSummary {
+  base: string;
+  counts: ChangedSymbols['counts'] & { tests: number; staleFiles: number };
+  /** Changed symbols called from at least one other file, ordered by callerFiles desc, callSites desc, path, startLine; cut to limit. */
+  calledSymbols: ReviewSymbol[];
+  /** Changed indexed files ordered by importers desc, then added+deleted desc, then path; cut to limit. */
+  files: ReviewFile[];
+  /** From getAffectedTests, cut to MAX_REVIEW_TESTS. */
+  tests: AffectedTest[];
+  unindexed: string[];
+  testsSkipped: number;
+  filteredOut: number;
+  /** Changed files whose indexed chunks do not match the working tree, sorted. */
+  staleFiles: string[];
+  /** True when changes, tests, calledSymbols or files were cut by any limit. */
+  truncated: boolean;
+}
+
+export interface ReviewSummaryInput extends ChangedSymbolsInput {
+  /** Import levels for affected tests, 1..MAX_TESTS_DEPTH, default DEFAULT_TESTS_DEPTH. */
+  depth?: number;
+  /** Max calledSymbols and files each, 1..MAX_REVIEW_LIMIT, default DEFAULT_REVIEW_LIMIT. */
+  limit?: number;
+}
+
+export const DEFAULT_REVIEW_LIMIT = 10;
+export const MAX_REVIEW_LIMIT = 50;
+export const MAX_REVIEW_TESTS = 50;
+
+const MAX_UNINDEXED_LISTED = 20;
+const REVIEW_NOTE =
+  'Call sites and name-based test matches are found by name only and may be unrelated.';
+
+function checkRange(name: string, value: number, max: number): void {
+  if (!Number.isInteger(value) || value < 1 || value > max) {
+    throw new RangeError(`${name} must be an integer from 1 to ${max}`);
+  }
+}
+
+/**
+ * One review page for a diff: the changed symbols that other files call, the changed files that
+ * the most files import, and the tests to run. It builds on getChangedSymbols and getAffectedTests
+ * and loads the file links once for both.
+ *
+ * Tests are looked up for every indexed changed file that passes the path and language filters,
+ * including changed test files when `includeTests` is false, because a changed test must run. At
+ * most MAX_CHANGED_FILES paths are looked up. Importer counts ignore test files.
+ */
+export async function getReviewSummary(
+  store: VectorStore,
+  graph: GraphStore,
+  input: ReviewSummaryInput,
+): Promise<ReviewSummary> {
+  const limit = input.limit ?? DEFAULT_REVIEW_LIMIT;
+  const depth = input.depth ?? DEFAULT_TESTS_DEPTH;
+  checkRange('limit', limit, MAX_REVIEW_LIMIT);
+  checkRange('depth', depth, MAX_TESTS_DEPTH);
+
+  const changes = await getChangedSymbols(store, graph, input);
+  const links = await loadFileLinks(store, graph);
+  const importers = importerCounts(links, false);
+  let truncated = changes.truncated;
+
+  let testPaths = [
+    ...new Set(
+      input.diffs
+        .map((diff) => diff.path)
+        .filter((file) => links.indexed.has(file) && passesFilters(file, input)),
+    ),
+  ].sort(compare);
+  if (testPaths.length > MAX_CHANGED_FILES) {
+    testPaths = testPaths.slice(0, MAX_CHANGED_FILES);
+    truncated = true;
+  }
+  const affected =
+    testPaths.length === 0
+      ? undefined
+      : await getAffectedTests(store, graph, { paths: testPaths, depth, skipUnknown: true, links });
+  const tests = (affected?.tests ?? []).slice(0, MAX_REVIEW_TESTS);
+  const totalTests = affected?.total ?? 0;
+  if (affected?.truncated === true || totalTests > tests.length) truncated = true;
+
+  const called: ReviewSymbol[] = changes.files
+    .flatMap((file) => file.symbols.map((symbol) => ({ path: file.path, symbol })))
+    .filter(({ symbol }) => symbol.callerFiles > 0)
+    .map(({ path, symbol }) => ({
+      path,
+      name: symbol.name,
+      ...(symbol.parent !== undefined ? { parent: symbol.parent } : {}),
+      kind: symbol.kind,
+      change: symbol.change,
+      startLine: symbol.startLine,
+      endLine: symbol.endLine,
+      ...(symbol.base === true ? { base: true as const } : {}),
+      changedLines: symbol.changedLines,
+      callSites: symbol.callSites,
+      callerFiles: symbol.callerFiles,
+    }))
+    .sort(
+      (a, b) =>
+        b.callerFiles - a.callerFiles ||
+        b.callSites - a.callSites ||
+        compare(a.path, b.path) ||
+        a.startLine - b.startLine,
+    );
+  const calledSymbols = called.slice(0, limit);
+
+  const allFiles: ReviewFile[] = changes.files
+    .map((file) => ({
+      path: file.path,
+      status: file.status,
+      added: file.added,
+      deleted: file.deleted,
+      symbols: file.symbols.length,
+      importers: importers.get(file.path) ?? 0,
+      stale: file.stale,
+    }))
+    .sort(
+      (a, b) =>
+        b.importers - a.importers ||
+        b.added + b.deleted - (a.added + a.deleted) ||
+        compare(a.path, b.path),
+    );
+  const files = allFiles.slice(0, limit);
+  if (called.length > calledSymbols.length || allFiles.length > files.length) truncated = true;
+
+  const staleFiles = changes.files
+    .filter((file) => file.stale)
+    .map((file) => file.path)
+    .sort(compare);
+
+  return {
+    base: changes.base,
+    counts: { ...changes.counts, tests: totalTests, staleFiles: staleFiles.length },
+    calledSymbols,
+    files,
+    tests,
+    unindexed: changes.unindexed,
+    testsSkipped: changes.testsSkipped,
+    filteredOut: changes.filteredOut,
+    staleFiles,
+    truncated,
+  };
+}
+
+function plural(count: number, singular: string, many = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : many}`;
+}
+
+function describeCalled(symbol: ReviewSymbol): string {
+  const name = symbol.parent !== undefined ? `${symbol.parent}.${symbol.name}` : symbol.name;
+  const where = symbol.base === true ? ' in base' : '';
+  return (
+    `  ${symbol.path}:${symbol.startLine}-${symbol.endLine}  ${name} (${symbol.kind}, ${symbol.change})  ` +
+    `${plural(symbol.callSites, 'call site')} in ${plural(symbol.callerFiles, 'file')}${where}`
+  );
+}
+
+function describeReviewFile(file: ReviewFile): string {
+  return (
+    `  ${file.path} (${file.status}, +${file.added} -${file.deleted}, ${plural(file.symbols, 'symbol')}) ` +
+    `imported by ${plural(file.importers, 'file')}`
+  );
+}
+
+function describeTest(test: AffectedTest): string {
+  const [first, ...rest] = test.reasons;
+  const more = rest.length > 0 ? ` and ${rest.length} more` : '';
+  return `  ${test.path}  ${first === undefined ? 'picked by name' : describeReason(first)}${more}`;
+}
+
+function listWithLimit(items: string[], max: number): string {
+  const more = items.length - max;
+  return `${items.slice(0, max).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
+/** Renders a review summary as text for the terminal and for MCP clients. */
+export function formatReviewSummary(result: ReviewSummary): string {
+  const { counts, base } = result;
+  const skipped =
+    result.testsSkipped > 0
+      ? [`${plural(result.testsSkipped, 'test file')} skipped (pass includeTests)`]
+      : [];
+  if (counts.files === 0 && result.unindexed.length === 0) {
+    if (result.filteredOut === 0 && result.testsSkipped === 0) {
+      return `No changes against ${base}.`;
+    }
+    return [`No changed files against ${base} match the filters.`, ...skipped].join('\n');
+  }
+  const symbols = counts.added + counts.modified + counts.removed;
+  const lines = [
+    `Review of the working tree against ${base}: ${plural(counts.files, 'file')}, ${plural(symbols, 'symbol')} changed ` +
+      `(${counts.added} added, ${counts.modified} modified, ${counts.removed} removed), ` +
+      `${plural(counts.callSites, 'call site')} from other files, ${plural(counts.tests, 'test')} to run.`,
+  ];
+  if (result.calledSymbols.length > 0) {
+    lines.push(
+      'Changed symbols called from other files:',
+      ...result.calledSymbols.map(describeCalled),
+    );
+  }
+  if (result.files.length > 0) {
+    lines.push('Changed files by importers:', ...result.files.map(describeReviewFile));
+  }
+  if (result.tests.length > 0) {
+    lines.push('Tests to run:', ...result.tests.map(describeTest));
+  }
+  if (result.staleFiles.length > 0) {
+    lines.push(
+      `Index out of date for: ${listWithLimit(result.staleFiles, MAX_UNINDEXED_LISTED)}. Re-index (repolens index or serve --watch).`,
+    );
+  }
+  if (result.unindexed.length > 0) {
+    lines.push(`Not indexed: ${listWithLimit(result.unindexed, MAX_UNINDEXED_LISTED)}`);
+  }
+  lines.push(...skipped);
+  if (result.truncated) {
+    lines.push(
+      `... truncated: some lists were cut to the limit (at most ${MAX_REVIEW_TESTS} tests) or a lookup hit a limit`,
+    );
+  }
+  lines.push(REVIEW_NOTE);
+  return lines.join('\n');
+}
