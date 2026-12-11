@@ -300,7 +300,7 @@ describe('formatReviewSummary', () => {
     ]);
     expect(formatReviewSummary(result)).toBe(
       [
-        'Review of the working tree against HEAD: 3 files, 3 symbols changed (0 added, 3 modified, 0 removed), 8 call sites from other files, 3 tests to run.',
+        'Review of the working tree against HEAD: 3 files, 3 symbols changed (0 added, 3 modified, 0 removed), 8 call sites from other files, 2 tests to run.',
         'Changed symbols called from other files:',
         '  src/c.ts:5-10  Box.open (method, modified)  4 call sites in 2 files',
         '  src/a.ts:5-10  load (function, modified)  3 call sites in 2 files',
@@ -310,9 +310,12 @@ describe('formatReviewSummary', () => {
         '  src/b.ts (modified, +3 -0, 1 symbol) imported by 1 file',
         '  src/c.ts (modified, +3 -0, 1 symbol) imported by 0 files',
         'Tests to run:',
-        '  src/a.test.ts  is a changed file',
-        '  src/b.test.ts  imports src/a.ts directly and 3 more',
+        '  src/a.test.ts  is a changed file and 2 more',
+        '  src/b.test.ts  imports src/a.ts directly and 2 more',
         'Index out of date for: src/b.ts. Re-index (repolens index or serve --watch).',
+        'Not indexed: img.png',
+        '1 test file skipped (pass includeTests)',
+        'Call sites and name-based test matches are found by name only and may be unrelated.',
       ].join('\n'),
     );
   });
