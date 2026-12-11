@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.22.0](https://github.com/Ardit175/repolens/compare/repolens-v0.21.0...repolens-v0.22.0) (2026-12-11)
+
+
+### Features
+
+* add review summary of changed symbols, importers and tests to run ([6d2abcb](https://github.com/Ardit175/repolens/commit/6d2abcbd6a9668c5907e7a4b0447c51f67900a01))
+* add review_summary tool and repolens review ([ad70e4f](https://github.com/Ardit175/repolens/commit/ad70e4fe414a4ac477990efcc406d04d0549e05b))
+* add review_summary tool and repolens review ([f124668](https://github.com/Ardit175/repolens/commit/f1246684e365e509e0aaceb785404c52224f21b6))
+
 ## [0.21.0](https://github.com/Ardit175/repolens/compare/repolens-v0.20.0...repolens-v0.21.0) (2026-12-10)
 
 
