@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers twenty-one read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers twenty-two read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
 
 | Tool                | Arguments                                                                                                                                                                                                                | Returns                                                                                                                                                   |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -21,6 +21,7 @@
 | `co_change_pairs`   | optional `since`, `path` prefix, `language`, `include_tests`, `include_linked`, `min_together` (2 or more, default 3), `min_coupling` (0-1, default 0.5), `limit` (1-100, default 20); needs `serve --root` or `--watch` | Pairs of files that git usually changes in the same commits but that do not import each other (hidden coupling)                                           |
 | `file_experts`      | optional `path` (a file or a directory, default the whole index), `since`, `language`, `include_tests`, `limit` (1-50, default 10); needs `serve --root` or `--watch`                                                    | Who wrote and maintains it: authors with commit share, lines and dates, the bus factor and how many files have a single author                            |
 | `changed_symbols`   | optional `ref`, `path` (file or directory), `language`, `includeTests`; needs `serve --root` or `--watch`                                                                                                                | The functions, methods and classes changed in the working tree (or since a branch point), added, modified or removed, with how many other files call each |
+| `review_summary`    | optional `ref`, `path` (file or directory), `language`, `includeTests`, `depth` (1-5, default 3), `limit` (1-50, default 10); needs `serve --root` or `--watch`                                                          | One review page for a pending change: changed symbols that other files call, changed files ranked by importers, and the test files to run                 |
 | `similar_code`      | `path`; optional `symbol`, `scope`, `language`, `include_same_file`, `limit` (1-50, default 10), `min_score` (0-1, default 0.8)                                                                                          | Code elsewhere in the index that is close in meaning to a file or one of its symbols, with scores                                                         |
 | `duplicate_code`    | optional `path` prefix, `language`, `include_tests`, `min_score` (0-1, default 0.95), `limit` (1-50, default 20)                                                                                                         | Groups of near-duplicate chunks across the index, with the best and weakest score of each group                                                           |
 | `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                                                                                                                                 | The symbols of a file or of every file under a directory, with kind and lines but no code                                                                 |
@@ -258,6 +259,34 @@ Call sites match by symbol name and may be unrelated. Symbols removed from a fil
 ```
 
 The same output is available from the terminal with `repolens changes [ref] [--root <path>] [--path <path>] [--language <lang>] [--include-tests] [--json] [--index <name>]`, where `--root` (default `.`) is the indexed repository root.
+
+## review_summary
+
+One review page for a pending change, the working tree or the branch since its merge base. It builds on `changed_symbols` and `affected_tests` and answers three questions in one call: which changed symbols do other files call (most calling files first), which changed files do the most files import, and which test files should run.
+
+Arguments are `ref`, `path`, `language` and `includeTests` as in `changed_symbols`, plus `depth` (import levels followed for affected tests, 1 to 5, default 3) and `limit` (how many called symbols and how many files to list, 1 to 50, default 10). An out-of-range `depth` or `limit` returns an error result.
+
+Rules:
+
+- Called symbols are the changed symbols with at least one caller in another file, ordered by calling files, then call sites, then path and line. Files are ordered by direct importers (test files do not count), then changed lines, then path.
+- Tests are looked up for every indexed changed file that passes the `path` and `language` filters, and a changed test file is listed even when `includeTests` is false, because it must run. At most 50 files are looked up and 50 tests are listed.
+- Call sites and name-based test matches are found by name only and may be unrelated. The text says when a list was cut, which files have an out-of-date index and which are not indexed.
+
+The tool needs the server to be started with `repolens serve --root <path>` or `--watch <path>`.
+
+```text
+Review of the working tree against HEAD: 2 files, 2 symbols changed (0 added, 2 modified, 0 removed), 3 call sites from other files, 1 test to run.
+Changed symbols called from other files:
+  src/auth.ts:2-8  AuthService.login (method, modified)  3 call sites in 2 files
+Changed files by importers:
+  src/auth.ts (modified, +4 -1, 1 symbol) imported by 2 files
+  src/session.ts (modified, +1 -1, 1 symbol) imported by 0 files
+Tests to run:
+  src/auth.test.ts  imports src/auth.ts directly
+Call sites and name-based test matches are found by name only and may be unrelated.
+```
+
+The same output is available from the terminal with `repolens review [ref] [--root <path>] [--path <path>] [--language <lang>] [--include-tests] [--depth <n>] [--limit <n>] [--json] [--index <name>]`, where `--root` (default `.`) is the indexed repository root.
 
 ## similar_code
 
