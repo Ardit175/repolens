@@ -37,7 +37,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the twenty-two tools with schemas', async () => {
+  it('identifies itself and advertises the twenty-three tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -62,6 +62,7 @@ describe('repolens MCP server', () => {
       'similar_code',
       'symbol_outline',
       'unimported_files',
+      'untested_changes',
       'unused_symbols',
     ]);
     const search = tools.find((t) => t.name === 'search_code');
@@ -741,6 +742,82 @@ describe('repolens MCP server', () => {
       const limit = await call('review_summary', { limit: 1000 });
       expect(limit.isError).toBe(true);
       const unknown = await call('review_summary', { ref: 'no-such-ref' });
+      expect(unknown.isError).toBe(true);
+      expect(unknown.text).toContain('no-such-ref');
+    });
+  });
+
+  it('untested_changes needs the repository checkout and validates its input', async () => {
+    const missing = await call('untested_changes', {});
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toBe(
+      'untested_changes reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+    for (const bad of [
+      { ref: '' },
+      { ref: '--output=x' },
+      { path: '' },
+      { language: '' },
+      { includeTests: true },
+      { depth: 0 },
+      { depth: 6 },
+      { limit: 0 },
+      { limit: 51 },
+      { limit: 1.5 },
+    ]) {
+      expect((await call('untested_changes', bad)).isError).toBe(true);
+    }
+  });
+
+  describe('untested_changes with a git checkout', () => {
+    let repo: string;
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', repo, '-c', 'user.name=T', '-c', 'user.email=t@t', ...args], {
+        stdio: 'ignore',
+      });
+
+    beforeEach(async () => {
+      repo = mkdtempSync(path.join(tmpdir(), 'repolens-untested-'));
+      execFileSync('git', ['-C', repo, 'init', '-q', '-b', 'main']);
+      for (const [file, text] of Object.entries(SOURCES)) {
+        mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+        writeFileSync(path.join(repo, file), text);
+      }
+      git('add', '-A');
+      git('commit', '-m', 'one');
+      const edited = SOURCES['src/db.ts']!.replace('connected: true', 'connected: false');
+      writeFileSync(path.join(repo, 'src/db.ts'), edited);
+      const runtime = await seededRuntime({ withTests: true });
+      runtime.root = repo;
+      await runtime.store.deleteByPath('src/db.ts');
+      const embeddings = new FakeEmbeddingProvider();
+      const chunks = await chunkFile('src/db.ts', 'typescript', edited);
+      const vectors = await embeddings.embed(chunks.map((c) => c.content));
+      await runtime.store.upsert(
+        chunks.map((chunk, i) => ({ id: chunkId(chunk), chunk, vector: vectors[i]! })),
+      );
+      await client.close();
+      const server = createServer(runtime, '1.2.3');
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+      client = new Client({ name: 'test', version: '0' });
+      await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+    });
+
+    afterEach(() => {
+      rmSync(repo, { recursive: true, force: true });
+    });
+
+    it('reports the changed function against the tests in the index', async () => {
+      const { isError, text } = await call('untested_changes', {});
+      expect(isError).toBe(false);
+      expect(text).toContain('Test coverage of changes against HEAD:');
+      expect(text).toContain('openDatabase');
+    });
+
+    it('reports an out-of-range limit and an unknown ref as tool errors', async () => {
+      const limit = await call('untested_changes', { limit: 1000 });
+      expect(limit.isError).toBe(true);
+      const unknown = await call('untested_changes', { ref: 'no-such-ref' });
       expect(unknown.isError).toBe(true);
       expect(unknown.text).toContain('no-such-ref');
     });

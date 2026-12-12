@@ -24,6 +24,7 @@ import {
 import { formatCoChangePairs, getCoChangePairs } from '../cochange.js';
 import { formatChangedSymbols, getChangedSymbols, workingTreeReader } from '../changes.js';
 import { formatReviewSummary, getReviewSummary } from '../review.js';
+import { formatUntestedChanges, getUntestedChanges } from '../untested.js';
 import { formatFileExperts, getFileExperts } from '../experts.js';
 import { formatChangeHotspots, getChangeHotspots } from '../hotspots.js';
 import { formatHubFiles, getHubFiles } from '../hubs.js';
@@ -733,4 +734,43 @@ export async function duplicateCode(
     ...(input.limit === undefined ? {} : { limit: input.limit }),
   });
   return formatDuplicateCode(result);
+}
+
+export interface UntestedChangesToolInput {
+  ref?: string | undefined;
+  path?: string | undefined;
+  language?: string | undefined;
+  depth?: number | undefined;
+  limit?: number | undefined;
+}
+
+/** The changed functions and methods that no test calls, and those tests call only by name. */
+export async function untestedChanges(
+  runtime: Runtime,
+  input: UntestedChangesToolInput,
+): Promise<string> {
+  if (runtime.root === undefined) {
+    throw new ToolError(
+      'untested_changes reads git history, so it needs the repository checkout: start the server with `repolens serve --root <path>` (or `--watch <path>`).',
+    );
+  }
+  try {
+    const diffs = await diffHunks(runtime.root, input.ref);
+    const result = await getUntestedChanges(runtime.store, runtime.graph, {
+      diffs,
+      base: input.ref ?? 'HEAD',
+      readFile: workingTreeReader(runtime.root),
+      readBaseFile: baseFileReader(runtime.root, input.ref),
+      ...(input.path === undefined ? {} : { path: input.path }),
+      ...(input.language === undefined ? {} : { language: input.language }),
+      ...(input.depth === undefined ? {} : { depth: input.depth }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    });
+    return formatUntestedChanges(result);
+  } catch (error) {
+    if (error instanceof GitError || error instanceof RangeError) {
+      throw new ToolError(error.message);
+    }
+    throw error;
+  }
 }
