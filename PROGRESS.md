@@ -277,3 +277,10 @@ One entry per scheduled run, newest last.
 - Next: more review tooling in M15 (for example flagging changed symbols that have no test calling them). The M3 smoke test and the M7 items are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN).
 - Design decision: the summary is built from the existing changed symbols and affected tests functions instead of a new query, and the file links are loaded once and passed to both. Composing tested pieces keeps the numbers identical to what `repolens changes` and `repolens tests` print, so the tools never disagree, and passing the links in avoids reading the whole index twice.
 - LinkedIn: repolens can now give an AI assistant a one-page review of a pending change: which functions it touches that others depend on, and which tests to run.
+
+## 2026-12-12 M15 Untested changes
+- Built: the `untested_changes` MCP tool and `repolens untested [ref]`. For a pending change they list the changed functions and methods that no test calls, ranked by how many files call them, and separately those that tests call only by name without importing their file. Tested with unit tests on in-memory stores (100% of lines in `src/untested.ts`), the in-process MCP client and CLI tests on real temporary git repos; the full `npm run check` passed locally. Docker Hub rate-limited the Qdrant image pull, so the Qdrant integration tests ran in CI only. M15 is complete.
+- Next: merge the release PR for M15. The M3 smoke test and the M7 items are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN); after that, a new milestone needs planning.
+- Design decision: a test that calls a function's name only counts as testing it when the test file also imports that function's file, directly or a few levels away. Names repeat across a codebase (`parse`, `load`, `run`), so trusting the name alone would mark risky code as tested; those cases are listed apart as "by name only" so a person can check them instead of the tool guessing.
+- LinkedIn: repolens can now tell you which functions a pending change touches that no test calls, before you open the pull request.
+
