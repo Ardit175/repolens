@@ -1484,6 +1484,85 @@ describe('repolens index, search and doctor with a store', () => {
     });
   });
 
+  describe('untested', () => {
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-C', dir, '-c', 'user.name=T', '-c', 'user.email=t@t', ...args], {
+        stdio: 'ignore',
+      });
+    const ADD = 'export function add(a: number, b: number): number {\n  return a + b;\n}\n';
+    const CALLER =
+      "import { add } from './a.js';\nexport function total() {\n  return add(1, 2);\n}\n";
+
+    /** Commits src/a.ts and src/b.ts (b calls add, no test does), edits add and re-indexes. */
+    async function editedRepo() {
+      const { deps } = memory();
+      execFileSync('git', ['-C', dir, 'init', '-q', '-b', 'main']);
+      write('src/a.ts', ADD);
+      write('src/b.ts', CALLER);
+      git('add', '-A');
+      git('commit', '-m', 'one');
+      write('src/a.ts', ADD.replace('a + b', 'a + b + 1'));
+      await runWith(deps, 'index', dir);
+      out = '';
+      return deps;
+    }
+
+    it('lists a changed function that no test calls under Untested', async () => {
+      const deps = await editedRepo();
+      await runWith(deps, 'untested', '--root', dir);
+      expect(err).toBe('');
+      expect(out).toContain('Test coverage of changes against HEAD:');
+      expect(out).toContain('Untested (no test calls them):');
+      expect(out).toContain('add');
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it('does not list the function once a test imports the file and calls it', async () => {
+      const deps = await editedRepo();
+      write(
+        'src/a.test.ts',
+        "import { add } from './a.js';\nexport function checks() {\n  return add(1, 1);\n}\n",
+      );
+      await runWith(deps, 'index', dir);
+      out = '';
+      await runWith(deps, 'untested', '--root', dir, '--depth', '1', '--limit', '5');
+      expect(out).not.toContain('Untested (no test calls them):');
+    });
+
+    it('--json prints the result', async () => {
+      const deps = await editedRepo();
+      await runWith(deps, 'untested', '--root', dir, '--json');
+      const result = JSON.parse(out) as {
+        base: string;
+        untested: { path: string; name: string }[];
+        truncated: boolean;
+      };
+      expect(result.base).toBe('HEAD');
+      expect(result.untested).toMatchObject([{ path: 'src/a.ts', name: 'add' }]);
+      expect(result.truncated).toBe(false);
+    });
+
+    it('reports an unknown ref and exits 1', async () => {
+      const deps = await editedRepo();
+      await runWith(deps, 'untested', 'no-such-ref', '--root', dir);
+      expect(err).toMatch(/^error: .*no-such-ref/);
+      expect(out).toBe('');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it.each([
+      [['--limit', '0'], /positive integer/],
+      [['--limit', '51'], /at most 50/],
+      [['--depth', '6'], /at most 5/],
+    ])('rejects %j', async (args, message) => {
+      await run('untested', ...args);
+      expect(err).toContain('error:');
+      expect(err).toMatch(message);
+      expect(process.exitCode).toBe(1);
+      process.exitCode = undefined;
+    });
+  });
+
   it('serve --root gives the served runtime the checkout, and --watch does when --root is absent', async () => {
     const { deps } = memory();
     const seen: (Runtime | undefined)[] = [];
@@ -1808,6 +1887,7 @@ describe('repolens index, search and doctor with a store', () => {
       ['experts', () => ['experts']],
       ['changes', (d: string) => ['changes', '--root', d]],
       ['review', (d: string) => ['review', '--root', d]],
+      ['untested', (d: string) => ['untested', '--root', d]],
       ['similar', () => ['similar', 'a.ts']],
       ['duplicates', () => ['duplicates']],
       ['outline', () => ['outline']],

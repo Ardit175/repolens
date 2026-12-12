@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers twenty-two read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers twenty-three read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
 
 | Tool                | Arguments                                                                                                                                                                                                                | Returns                                                                                                                                                   |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -22,6 +22,7 @@
 | `file_experts`      | optional `path` (a file or a directory, default the whole index), `since`, `language`, `include_tests`, `limit` (1-50, default 10); needs `serve --root` or `--watch`                                                    | Who wrote and maintains it: authors with commit share, lines and dates, the bus factor and how many files have a single author                            |
 | `changed_symbols`   | optional `ref`, `path` (file or directory), `language`, `includeTests`; needs `serve --root` or `--watch`                                                                                                                | The functions, methods and classes changed in the working tree (or since a branch point), added, modified or removed, with how many other files call each |
 | `review_summary`    | optional `ref`, `path` (file or directory), `language`, `includeTests`, `depth` (1-5, default 3), `limit` (1-50, default 10); needs `serve --root` or `--watch`                                                          | One review page for a pending change: changed symbols that other files call, changed files ranked by importers, and the test files to run                 |
+| `untested_changes`  | optional `ref`, `path` (file or directory), `language`, `depth` (1-5, default 3), `limit` (1-50, default 20); needs `serve --root` or `--watch`                                                                          | Functions and methods changed in a pending change that no test calls, and those tests call only by name                                                   |
 | `similar_code`      | `path`; optional `symbol`, `scope`, `language`, `include_same_file`, `limit` (1-50, default 10), `min_score` (0-1, default 0.8)                                                                                          | Code elsewhere in the index that is close in meaning to a file or one of its symbols, with scores                                                         |
 | `duplicate_code`    | optional `path` prefix, `language`, `include_tests`, `min_score` (0-1, default 0.95), `limit` (1-50, default 20)                                                                                                         | Groups of near-duplicate chunks across the index, with the best and weakest score of each group                                                           |
 | `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                                                                                                                                 | The symbols of a file or of every file under a directory, with kind and lines but no code                                                                 |
@@ -287,6 +288,22 @@ Call sites and name-based test matches are found by name only and may be unrelat
 ```
 
 The same output is available from the terminal with `repolens review [ref] [--root <path>] [--path <path>] [--language <lang>] [--include-tests] [--depth <n>] [--limit <n>] [--json] [--index <name>]`, where `--root` (default `.`) is the indexed repository root.
+
+## untested_changes
+
+Lists the functions and methods changed in the working tree, or since the merge base with a branch, that no test calls, and those that tests call only by name. Use it before committing to see what a change leaves untested. It builds on `changed_symbols` and `affected_tests`.
+
+Arguments are `ref`, `path` and `language` as in `changed_symbols`, plus `depth` (import levels followed from a test file to the changed file, 1 to 5, default 3) and `limit` (symbols per list, 1 to 50, default 20). Test files are never checked. An out-of-range `depth` or `limit` returns an error result.
+
+Rules:
+
+- Only added and modified functions and methods in non-test files are checked.
+- A symbol is tested when a test file that imports its file within `depth` levels calls its name. It is name-only when the only tests that call the name do not import its file, and untested when no test calls it.
+- Calls are matched by name only and may be unrelated, so a tested symbol may only share its name with something a test calls. The text says when a list was cut, which files have an out-of-date index and which are not indexed.
+
+The tool needs the server to be started with `repolens serve --root <path>` or `--watch <path>`.
+
+The same output is available from the terminal with `repolens untested [ref] [--root <path>] [--path <path>] [--language <lang>] [--depth <n>] [--limit <n>] [--json] [--index <name>]`, where `--root` (default `.`) is the indexed repository root.
 
 ## similar_code
 

@@ -12,6 +12,7 @@ import { MAX_IMPACT_DEPTH } from '../impact.js';
 import { OUTLINE_KINDS } from '../outline.js';
 import { MAX_DUPLICATE_GROUPS } from '../duplicates.js';
 import { DEFAULT_REVIEW_LIMIT, MAX_REVIEW_LIMIT } from '../review.js';
+import { DEFAULT_UNTESTED_LIMIT, MAX_UNTESTED_LIMIT } from '../untested.js';
 import { MAX_SIMILAR_LIMIT } from '../similar.js';
 import type { Runtime } from '../runtime.js';
 import {
@@ -35,6 +36,7 @@ import {
   MAX_REFERENCE_LIMIT,
   MAX_SEARCH_RESULTS,
   reviewSummary,
+  untestedChanges,
   searchCode,
   duplicateCode,
   similarCode,
@@ -546,6 +548,55 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => reviewSummary(runtime, input)),
+  );
+
+  server.registerTool(
+    'untested_changes',
+    {
+      description:
+        'Lists the functions and methods changed in the working tree (or since the merge base with a branch) that no test calls, and those that tests call only by name without importing their file. Use it before committing to see what a change leaves untested. Reads git, so the server needs --root <path> or --watch <path>, and the index should be current (serve --watch). Calls match by name only. At most 50 per list.',
+      inputSchema: {
+        ref: z
+          .string()
+          .min(1)
+          .max(200)
+          .refine((value) => !value.startsWith('-'), 'must not start with "-"')
+          .optional()
+          .describe(
+            'Compare against the merge base of this branch or commit and HEAD, e.g. "main"; default HEAD (uncommitted changes)',
+          ),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only this file or directory, e.g. "src/auth.ts" or "src/"; default all'),
+        language: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only files in this language, e.g. "typescript"'),
+        depth: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TESTS_DEPTH)
+          .optional()
+          .describe(
+            `Import levels to follow from a test file to the changed file, 1-${MAX_TESTS_DEPTH}, default 3`,
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_UNTESTED_LIMIT)
+          .optional()
+          .describe(
+            `How many symbols to list per section, 1-${MAX_UNTESTED_LIMIT}, default ${DEFAULT_UNTESTED_LIMIT}`,
+          ),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => untestedChanges(runtime, input)),
   );
 
   server.registerTool(
