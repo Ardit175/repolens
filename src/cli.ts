@@ -55,6 +55,12 @@ import {
   getReviewSummary,
   MAX_REVIEW_LIMIT,
 } from './review.js';
+import {
+  DEFAULT_UNTESTED_LIMIT,
+  formatUntestedChanges,
+  getUntestedChanges,
+  MAX_UNTESTED_LIMIT,
+} from './untested.js';
 import { formatFileExperts, getFileExperts, MAX_EXPERTS_LIMIT } from './experts.js';
 import {
   DEFAULT_MIN_COUPLING,
@@ -190,6 +196,7 @@ const parseHotspotLimit = parseLimitUpTo(MAX_HOTSPOT_LIMIT);
 const parseCoChangeLimit = parseLimitUpTo(MAX_COCHANGE_LIMIT);
 const parseExpertsLimit = parseLimitUpTo(MAX_EXPERTS_LIMIT);
 const parseReviewLimit = parseLimitUpTo(MAX_REVIEW_LIMIT);
+const parseUntestedLimit = parseLimitUpTo(MAX_UNTESTED_LIMIT);
 
 function parseMinTogether(value: string): number {
   const count = parsePositiveInt(value);
@@ -548,7 +555,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       .option('--watch <path>', 'index this directory first and keep the index fresh while serving')
       .option(
         '--root <path>',
-        'repository checkout the index was built from, used by change_hotspots, co_change_pairs, file_experts, changed_symbols and review_summary',
+        'repository checkout the index was built from, used by change_hotspots, co_change_pairs, file_experts, changed_symbols, review_summary and untested_changes',
       ),
   ).action(async (options: { watch?: string; root?: string; index?: string }) => {
     try {
@@ -1134,6 +1141,64 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         });
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatReviewSummary(result)) + '\n',
+        );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('untested')
+      .description(
+        'Functions and methods changed in the working tree (or since the merge base with <ref>) that no test calls, and those tests call only by name',
+      )
+      .argument('[ref]', 'branch or commit to compare against the merge base of; default HEAD')
+      .option('--root <path>', 'indexed repository root', '.')
+      .option('--path <path>', 'only this file or directory, e.g. src/auth.ts or src/')
+      .option('--language <lang>', 'only files in this language, e.g. typescript')
+      .option(
+        '--depth <n>',
+        `import levels to follow from a test file to the changed file, 1 to ${MAX_TESTS_DEPTH}`,
+        parseTestsDepth,
+        DEFAULT_TESTS_DEPTH,
+      )
+      .option(
+        '--limit <n>',
+        `how many symbols to list per section, 1 to ${MAX_UNTESTED_LIMIT}`,
+        parseUntestedLimit,
+        DEFAULT_UNTESTED_LIMIT,
+      )
+      .option('--json', 'print the result as JSON'),
+  ).action(
+    async (
+      ref: string | undefined,
+      options: {
+        root: string;
+        path?: string;
+        language?: string;
+        depth: number;
+        limit: number;
+        json?: boolean;
+        index?: string;
+      },
+    ) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const diffs = await deps.diffHunks(options.root, ref);
+        const result = await getUntestedChanges(store, graph, {
+          diffs,
+          base: ref ?? 'HEAD',
+          readFile: workingTreeReader(options.root),
+          readBaseFile: deps.baseFileReader(options.root, ref),
+          depth: options.depth,
+          limit: options.limit,
+          ...(options.path === undefined ? {} : { path: options.path }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+        });
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatUntestedChanges(result)) + '\n',
         );
       } catch (error) {
         fail(io, error);
