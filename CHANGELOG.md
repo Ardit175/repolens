@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.22.0](https://github.com/Ardit175/repolens/compare/repolens-v0.21.0...repolens-v0.22.0) (2026-12-12)
+
+
+### Features
+
+* add repolens untested ([4c288ff](https://github.com/Ardit175/repolens/commit/4c288ffb29f6e8d8b993e0099350fedf7c39d903))
+* add review summary of changed symbols, importers and tests to run ([6d2abcb](https://github.com/Ardit175/repolens/commit/6d2abcbd6a9668c5907e7a4b0447c51f67900a01))
+* add review_summary tool and repolens review ([ad70e4f](https://github.com/Ardit175/repolens/commit/ad70e4fe414a4ac477990efcc406d04d0549e05b))
+* add review_summary tool and repolens review ([f124668](https://github.com/Ardit175/repolens/commit/f1246684e365e509e0aaceb785404c52224f21b6))
+* add the untested_changes MCP tool ([1815088](https://github.com/Ardit175/repolens/commit/181508857a7c97c0c5bf9db3ad29099980beebd3))
+* list changed functions and methods that no test calls ([7c82187](https://github.com/Ardit175/repolens/commit/7c821877c8df8adf2b1e025227f6864f2d2e6cfe))
+* list changed functions that no test calls ([e8eb94c](https://github.com/Ardit175/repolens/commit/e8eb94c9a73674e443902de80311d26189d162e1))
+
 ## [0.21.0](https://github.com/Ardit175/repolens/compare/repolens-v0.20.0...repolens-v0.21.0) (2026-12-10)
 
 
