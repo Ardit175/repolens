@@ -703,6 +703,59 @@ describe('repolens index, search and doctor with a store', () => {
     expect(err).toContain('must be at most 5');
   });
 
+  it('context prints a symbol with its callees, callers and tests', async () => {
+    const { deps } = memory();
+    write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
+    write('src/b.ts', 'export function b() { return 1; }\n');
+    write('src/b.test.ts', "import { b } from './b.js';\nexport const t = b();\n");
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'context', 'b', '--depth', '2', '--limit', '5');
+    expect(out).toContain('src/b.ts:1-1  b (function, typescript)');
+    expect(out).toContain('Calls (0):\n  (none)');
+    expect(out).toContain('src/a.ts:2  in a  imported (depth 1)');
+    expect(out).toContain('src/b.test.ts  1 call  imported');
+    expect(out.endsWith('\n')).toBe(true);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('context --json and --path print the context as JSON', async () => {
+    const { deps } = memory();
+    write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
+    write('src/b.ts', 'export function b() { return 1; }\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'context', 'a', '--path', 'src/a.ts', '--json');
+    const result = JSON.parse(out) as {
+      definition: { path: string; name: string };
+      callees: { name: string; link: string }[];
+      counts: { callers: number };
+    };
+    expect(result.definition).toMatchObject({ path: 'src/a.ts', name: 'a' });
+    expect(result.callees).toMatchObject([{ name: 'b', link: 'imported' }]);
+    expect(result.counts.callers).toBe(0);
+  });
+
+  it('context reports an unknown symbol with exit code 1', async () => {
+    const { deps } = memory();
+    write('src/a.ts', 'export function a() { return 1; }\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'context', 'nothing');
+    expect(err).toContain('error: Symbol "nothing" is not indexed');
+    expect(out).toBe('');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('context rejects a bad --depth and a bad --limit', async () => {
+    await run('context', 'a', '--depth', '6');
+    expect(err).toContain('must be at most 5');
+    expect(process.exitCode).toBe(1);
+    err = '';
+    await run('context', 'a', '--limit', '51');
+    expect(err).toContain('must be at most 50');
+  });
+
   it('tests prints the tests to run with their reasons', async () => {
     const { deps } = memory();
     write('src/a.ts', 'export function a() { return 1; }\n');
@@ -1878,6 +1931,7 @@ describe('repolens index, search and doctor with a store', () => {
       ['status', () => ['status']],
       ['deps', () => ['deps', 'a.ts']],
       ['impact', () => ['impact', 'a.ts']],
+      ['context', () => ['context', 'a']],
       ['tests', () => ['tests', 'a.ts']],
       ['unused', () => ['unused']],
       ['orphans', () => ['orphans']],

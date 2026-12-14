@@ -19,6 +19,12 @@ import {
   MAX_CHANGED_FILES,
   MAX_TESTS_DEPTH,
 } from './affected-tests.js';
+import {
+  DEFAULT_CONTEXT_LIMIT,
+  formatSymbolContext,
+  getSymbolContext,
+  MAX_CONTEXT_LIMIT,
+} from './context.js';
 import { formatBenchmark, parseQueries, runBenchmark } from './bench/bench.js';
 import {
   DEFAULT_DEPS_DEPTH,
@@ -197,6 +203,7 @@ const parseCoChangeLimit = parseLimitUpTo(MAX_COCHANGE_LIMIT);
 const parseExpertsLimit = parseLimitUpTo(MAX_EXPERTS_LIMIT);
 const parseReviewLimit = parseLimitUpTo(MAX_REVIEW_LIMIT);
 const parseUntestedLimit = parseLimitUpTo(MAX_UNTESTED_LIMIT);
+const parseContextLimit = parseLimitUpTo(MAX_CONTEXT_LIMIT);
 
 function parseMinTogether(value: string): number {
   const count = parsePositiveInt(value);
@@ -744,6 +751,47 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         });
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatChangeImpact(result)) + '\n',
+        );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('context')
+      .description('Show a symbol with what it calls, who calls it and which tests call it')
+      .argument('<name>', 'symbol name, or Class.method to pick a method')
+      .option('--path <file>', 'only the definition in this file')
+      .option(
+        '--depth <n>',
+        `import levels to follow to callers and tests, 1 to ${MAX_TESTS_DEPTH}`,
+        parseTestsDepth,
+        DEFAULT_TESTS_DEPTH,
+      )
+      .option(
+        '--limit <n>',
+        `how many entries to list per section, 1 to ${MAX_CONTEXT_LIMIT}`,
+        parseContextLimit,
+        DEFAULT_CONTEXT_LIMIT,
+      )
+      .option('--json', 'print the context as JSON'),
+  ).action(
+    async (
+      name: string,
+      options: { path?: string; depth: number; limit: number; json?: boolean; index?: string },
+    ) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const result = await getSymbolContext(store, graph, {
+          name,
+          ...(options.path === undefined ? {} : { path: options.path }),
+          depth: options.depth,
+          limit: options.limit,
+        });
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatSymbolContext(result)) + '\n',
         );
       } catch (error) {
         fail(io, error);
