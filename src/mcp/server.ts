@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { MAX_CHANGED_FILES, MAX_TESTS_DEPTH } from '../affected-tests.js';
+import { DEFAULT_CONTEXT_LIMIT, MAX_CONTEXT_LIMIT } from '../context.js';
 import { MAX_DEPS_DEPTH } from '../deps.js';
 import { DEFAULT_MIN_COUPLING, DEFAULT_MIN_TOGETHER, MAX_COCHANGE_LIMIT } from '../cochange.js';
 import { MAX_HOTSPOT_LIMIT } from '../hotspots.js';
@@ -40,6 +41,7 @@ import {
   searchCode,
   duplicateCode,
   similarCode,
+  symbolContext,
   symbolOutline,
   ToolError,
   unimportedFiles,
@@ -597,6 +599,47 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => untestedChanges(runtime, input)),
+  );
+
+  server.registerTool(
+    'symbol_context',
+    {
+      description:
+        'Gives everything needed before editing one symbol in a single call: its code, the symbols it calls (and where they are defined), the places that call it, and the tests that call it. Use it instead of chaining get_symbol, find_references and affected_tests. Pass "Class.method" or a path when the name is defined in several places. Calls are matched by name, so name-only links may point at a different symbol with the same name.',
+      inputSchema: {
+        name: z
+          .string()
+          .min(1)
+          .describe('Symbol name, e.g. "openDatabase", or "AuthService.login" to pick a method'),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            'Only the definition in this file, e.g. "src/db.ts"; needed when the name is defined in several files',
+          ),
+        depth: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TESTS_DEPTH)
+          .optional()
+          .describe(
+            `Import levels to follow from the symbol's file to its callers and tests, 1-${MAX_TESTS_DEPTH}, default 3`,
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_CONTEXT_LIMIT)
+          .optional()
+          .describe(
+            `How many entries to list per section, 1-${MAX_CONTEXT_LIMIT}, default ${DEFAULT_CONTEXT_LIMIT}`,
+          ),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => symbolContext(runtime, input)),
   );
 
   server.registerTool(

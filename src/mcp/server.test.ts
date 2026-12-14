@@ -37,7 +37,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the twenty-three tools with schemas', async () => {
+  it('identifies itself and advertises the twenty-four tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -60,6 +60,7 @@ describe('repolens MCP server', () => {
       'review_summary',
       'search_code',
       'similar_code',
+      'symbol_context',
       'symbol_outline',
       'unimported_files',
       'untested_changes',
@@ -162,6 +163,35 @@ describe('repolens MCP server', () => {
     expect(unknown.text).toContain('Symbol "nothing" is not defined in src/db.ts');
     const tooDeep = await call('change_impact', { path: 'src/db.ts', depth: 9 });
     expect(tooDeep.isError).toBe(true);
+  });
+
+  it('symbol_context returns the code with callees, callers and tests and reports bad input', async () => {
+    await client.close();
+    await connect(true);
+    const found = await call('symbol_context', { name: 'AuthService.login' });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('src/auth.ts:2-4  AuthService.login (method, typescript)');
+    expect(found.text).toContain('Called from (1 call site in 1 file):');
+    expect(found.text).toContain('src/auth.ts:6  in AuthService.logout  same-file');
+    expect(found.text).toContain('src/auth.test.ts  1 call  imported');
+    const plain = await call('symbol_context', { name: 'openDatabase', depth: 2, limit: 5 });
+    expect(plain.isError).toBe(false);
+    expect(plain.text).toContain('src/auth.ts:3  in AuthService.login  imported (depth 1)');
+    expect(plain.text).toContain('scripts/seed.py:2  in seed_database  name-only');
+    const missing = await call('symbol_context', { name: 'nothing' });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain('Symbol "nothing" is not indexed');
+    expect((await call('symbol_context', { name: '' })).isError).toBe(true);
+    expect((await call('symbol_context', { name: 'login', limit: 51 })).isError).toBe(true);
+    expect((await call('symbol_context', { name: 'login', depth: 6 })).isError).toBe(true);
+  });
+
+  it('symbol_context reports a path filter that matches nothing', async () => {
+    await client.close();
+    await connect(true);
+    const result = await call('symbol_context', { name: 'checksLogin', path: 'src/db.ts' });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('is not indexed in src/db.ts');
   });
 
   it('affected_tests lists tests with reasons and reports bad input as errors', async () => {
