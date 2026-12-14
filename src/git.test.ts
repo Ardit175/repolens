@@ -973,6 +973,28 @@ describe('diffHunks', () => {
     expect((await diffHunks(repo)).map((f) => f.path)).toEqual(['spécial file.ts']);
   });
 
+  it('keeps a/ and b/ prefixes when git config sets noprefix or mnemonic prefixes', async () => {
+    write('src/a.ts', '1\n');
+    write('my dir/f.ts', '1\n');
+    commitAll('init');
+    write('src/a.ts', '2\n');
+    write('my dir/f.ts', '1\n2\n');
+    git('config', 'diff.noprefix', 'true');
+    let files = await diffHunks(repo);
+    expect(files.map((f) => f.path)).toEqual(['my dir/f.ts', 'src/a.ts']);
+    expect(byPath(files, 'my dir/f.ts').changed).toEqual([{ start: 2, end: 2 }]);
+    git('config', 'diff.noprefix', 'false');
+    git('config', 'diff.mnemonicPrefix', 'true');
+    git('add', 'src/a.ts');
+    files = await diffHunks(repo);
+    expect(files.map((f) => f.path)).toEqual(['my dir/f.ts', 'src/a.ts']);
+    git('config', 'diff.mnemonicPrefix', 'false');
+    git('config', 'diff.srcPrefix', 'old/');
+    git('config', 'diff.dstPrefix', 'new/');
+    files = await diffHunks(repo);
+    expect(files.map((f) => f.path)).toEqual(['my dir/f.ts', 'src/a.ts']);
+  });
+
   it('includes the branch commits when given a ref', async () => {
     write('a.ts', '1\n');
     commitAll('init');
