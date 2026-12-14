@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers twenty-three read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers twenty-four read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
 
 | Tool                | Arguments                                                                                                                                                                                                                | Returns                                                                                                                                                   |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -23,6 +23,7 @@
 | `changed_symbols`   | optional `ref`, `path` (file or directory), `language`, `includeTests`; needs `serve --root` or `--watch`                                                                                                                | The functions, methods and classes changed in the working tree (or since a branch point), added, modified or removed, with how many other files call each |
 | `review_summary`    | optional `ref`, `path` (file or directory), `language`, `includeTests`, `depth` (1-5, default 3), `limit` (1-50, default 10); needs `serve --root` or `--watch`                                                          | One review page for a pending change: changed symbols that other files call, changed files ranked by importers, and the test files to run                 |
 | `untested_changes`  | optional `ref`, `path` (file or directory), `language`, `depth` (1-5, default 3), `limit` (1-50, default 20); needs `serve --root` or `--watch`                                                                          | Functions and methods changed in a pending change that no test calls, and those tests call only by name                                                   |
+| `symbol_context`    | `name` (or `Class.method`); optional `path`, `depth` (1-5, default 3), `limit` (1-50, default 20)                                                                                                                        | One symbol's code with what it calls, who calls it and which tests call it, in one call                                                                   |
 | `similar_code`      | `path`; optional `symbol`, `scope`, `language`, `include_same_file`, `limit` (1-50, default 10), `min_score` (0-1, default 0.8)                                                                                          | Code elsewhere in the index that is close in meaning to a file or one of its symbols, with scores                                                         |
 | `duplicate_code`    | optional `path` prefix, `language`, `include_tests`, `min_score` (0-1, default 0.95), `limit` (1-50, default 20)                                                                                                         | Groups of near-duplicate chunks across the index, with the best and weakest score of each group                                                           |
 | `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                                                                                                                                 | The symbols of a file or of every file under a directory, with kind and lines but no code                                                                 |
@@ -304,6 +305,22 @@ Rules:
 The tool needs the server to be started with `repolens serve --root <path>` or `--watch <path>`.
 
 The same output is available from the terminal with `repolens untested [ref] [--root <path>] [--path <path>] [--language <lang>] [--depth <n>] [--limit <n>] [--json] [--index <name>]`, where `--root` (default `.`) is the indexed repository root.
+
+## symbol_context
+
+Gives one symbol's code together with what an editor needs to know before changing it: the symbols it calls and where they are defined, the places that call it, and the test files that call it. It replaces chaining `get_symbol`, `find_references` and `affected_tests`.
+
+Arguments are `name` (a plain name, or `Class.method` to pick a method of one class), `path` (only the definition in that file), `depth` (import levels followed from the symbol's file to its callers and tests, 1 to 5, default 3) and `limit` (entries per section, 1 to 50, default 20). An out-of-range `depth` or `limit` returns an error result.
+
+Rules:
+
+- A name that is not indexed returns an error. A name defined in more than one file returns an error that lists up to 10 places and asks for `path`. Several definitions in one file (overloads) resolve to the first, and the count of the others is shown.
+- Calls: each name the symbol calls, with the line of the first call and the number of calls. A call is `same-file` when the name is defined in the same file, `imported` when it is defined in a file the symbol's file imports directly, `name-only` when it is defined elsewhere, and `unresolved` when no indexed symbol has that name. At most 3 definitions are listed per call.
+- Called from: every call site outside the symbol's own body, test files left out, as `same-file`, `imported` (the caller's file imports the symbol's file within `depth` levels, with the level) or `name-only`, in that order.
+- Tests: test files that call the name. The evidence is `imported` when the test file imports the symbol's file within `depth` levels (for Go, sits in the same directory) and `name-only` otherwise.
+- Calls are matched by name, so a `name-only` link may point at a different symbol with the same name. The text says when a section was cut to `limit`.
+
+The same output is available from the terminal with `repolens context <name> [--path <file>] [--depth <n>] [--limit <n>] [--json] [--index <name>]`.
 
 ## similar_code
 
