@@ -348,7 +348,11 @@ export function unquoteGitPath(quoted: string): string {
   return Buffer.from(bytes).toString('utf8');
 }
 
-/** The path of a `diff --git a/P b/P` header (both sides are equal because renames are off). */
+/**
+ * The path of a `diff --git a/P b/P` header (both sides are equal because renames are off). The
+ * `a/` and `b/` prefixes are passed explicitly, so `diff.noprefix` or `diff.mnemonicPrefix` in the
+ * user's git config cannot change them.
+ */
 function headerPath(rest: string): string {
   if (rest.startsWith('"')) {
     let end = 1;
@@ -490,6 +494,8 @@ export async function diffHunks(root: string, ref?: string): Promise<FileDiff[]>
             '--relative',
             '--no-color',
             '--no-ext-diff',
+            '--src-prefix=a/',
+            '--dst-prefix=b/',
             base,
           ]),
         );

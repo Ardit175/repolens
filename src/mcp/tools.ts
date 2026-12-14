@@ -21,6 +21,12 @@ import {
   fileChurn,
   GitError,
 } from '../git.js';
+import {
+  AmbiguousSymbolError,
+  formatSymbolContext,
+  getSymbolContext,
+  SymbolNotFoundError,
+} from '../context.js';
 import { formatCoChangePairs, getCoChangePairs } from '../cochange.js';
 import { formatChangedSymbols, getChangedSymbols, workingTreeReader } from '../changes.js';
 import { formatReviewSummary, getReviewSummary } from '../review.js';
@@ -360,6 +366,38 @@ export async function changeImpact(runtime: Runtime, input: ChangeImpactInput): 
     return formatChangeImpact(impact);
   } catch (error) {
     if (error instanceof UnknownFileError || error instanceof UnknownSymbolError) {
+      throw new ToolError(error.message);
+    }
+    throw error;
+  }
+}
+
+export interface SymbolContextToolInput {
+  name: string;
+  path?: string | undefined;
+  depth?: number | undefined;
+  limit?: number | undefined;
+}
+
+/** One symbol's code with what it calls, who calls it and which tests call it. */
+export async function symbolContext(
+  runtime: Runtime,
+  input: SymbolContextToolInput,
+): Promise<string> {
+  try {
+    const context = await getSymbolContext(runtime.store, runtime.graph, {
+      name: input.name,
+      ...(input.path === undefined ? {} : { path: input.path }),
+      ...(input.depth === undefined ? {} : { depth: input.depth }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    });
+    return formatSymbolContext(context);
+  } catch (error) {
+    if (
+      error instanceof SymbolNotFoundError ||
+      error instanceof AmbiguousSymbolError ||
+      error instanceof RangeError
+    ) {
       throw new ToolError(error.message);
     }
     throw error;
