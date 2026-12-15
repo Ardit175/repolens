@@ -19,6 +19,7 @@ import {
   MAX_CHANGED_FILES,
   MAX_TESTS_DEPTH,
 } from './affected-tests.js';
+import { DEFAULT_BRIEF_LIMIT, formatFileBrief, getFileBrief, MAX_BRIEF_LIMIT } from './brief.js';
 import {
   DEFAULT_CONTEXT_LIMIT,
   formatSymbolContext,
@@ -204,6 +205,7 @@ const parseExpertsLimit = parseLimitUpTo(MAX_EXPERTS_LIMIT);
 const parseReviewLimit = parseLimitUpTo(MAX_REVIEW_LIMIT);
 const parseUntestedLimit = parseLimitUpTo(MAX_UNTESTED_LIMIT);
 const parseContextLimit = parseLimitUpTo(MAX_CONTEXT_LIMIT);
+const parseBriefLimit = parseLimitUpTo(MAX_BRIEF_LIMIT);
 
 function parseMinTogether(value: string): number {
   const count = parsePositiveInt(value);
@@ -793,6 +795,43 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatSymbolContext(result)) + '\n',
         );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('brief')
+      .description('Show what to know before editing a file: symbols, imports, importers and tests')
+      .argument('<file>', 'path relative to the indexed root, e.g. src/auth.ts')
+      .option(
+        '--depth <n>',
+        `import levels to follow to importers and tests, 1 to ${MAX_TESTS_DEPTH}`,
+        parseTestsDepth,
+        DEFAULT_TESTS_DEPTH,
+      )
+      .option(
+        '--limit <n>',
+        `how many entries to list per section, 1 to ${MAX_BRIEF_LIMIT}`,
+        parseBriefLimit,
+        DEFAULT_BRIEF_LIMIT,
+      )
+      .option('--json', 'print the brief as JSON'),
+  ).action(
+    async (
+      file: string,
+      options: { depth: number; limit: number; json?: boolean; index?: string },
+    ) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const result = await getFileBrief(store, graph, {
+          path: file,
+          depth: options.depth,
+          limit: options.limit,
+        });
+        io.out((options.json ? JSON.stringify(result, null, 2) : formatFileBrief(result)) + '\n');
       } catch (error) {
         fail(io, error);
       }
