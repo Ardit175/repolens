@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers twenty-four read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers twenty-five read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
 
 | Tool                | Arguments                                                                                                                                                                                                                | Returns                                                                                                                                                   |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -24,6 +24,7 @@
 | `review_summary`    | optional `ref`, `path` (file or directory), `language`, `includeTests`, `depth` (1-5, default 3), `limit` (1-50, default 10); needs `serve --root` or `--watch`                                                          | One review page for a pending change: changed symbols that other files call, changed files ranked by importers, and the test files to run                 |
 | `untested_changes`  | optional `ref`, `path` (file or directory), `language`, `depth` (1-5, default 3), `limit` (1-50, default 20); needs `serve --root` or `--watch`                                                                          | Functions and methods changed in a pending change that no test calls, and those tests call only by name                                                   |
 | `symbol_context`    | `name` (or `Class.method`); optional `path`, `depth` (1-5, default 3), `limit` (1-50, default 20)                                                                                                                        | One symbol's code with what it calls, who calls it and which tests call it, in one call                                                                   |
+| `file_brief`        | `path`; optional `depth` (1-5, default 3), `limit` (1-50, default 20)                                                                                                                                                    | One file's symbols with how many files use each, its imports, its importers and the tests to run, in one call                                             |
 | `similar_code`      | `path`; optional `symbol`, `scope`, `language`, `include_same_file`, `limit` (1-50, default 10), `min_score` (0-1, default 0.8)                                                                                          | Code elsewhere in the index that is close in meaning to a file or one of its symbols, with scores                                                         |
 | `duplicate_code`    | optional `path` prefix, `language`, `include_tests`, `min_score` (0-1, default 0.95), `limit` (1-50, default 20)                                                                                                         | Groups of near-duplicate chunks across the index, with the best and weakest score of each group                                                           |
 | `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                                                                                                                                 | The symbols of a file or of every file under a directory, with kind and lines but no code                                                                 |
@@ -321,6 +322,22 @@ Rules:
 - Calls are matched by name, so a `name-only` link may point at a different symbol with the same name. The text says when a section was cut to `limit`.
 
 The same output is available from the terminal with `repolens context <name> [--path <file>] [--depth <n>] [--limit <n>] [--json] [--index <name>]`.
+
+## file_brief
+
+Gives what an editor needs to know before changing one indexed file, in one call. Use it to size up a file; use `file_context` when you need its code and `symbol_context` for one symbol.
+
+Arguments are `path` (the indexed file), `depth` (import levels followed to importers and tests, 1 to 5, default 3) and `limit` (entries per section, 1 to 50, default 20). An out-of-range `depth` or `limit` returns an error result, and so does a file that is not indexed (the message suggests close paths).
+
+Rules:
+
+- Symbols: every function, method and class of the file in source order (up to 200) with its lines and three counts of distinct files, not call sites: files that call the name and import this file within `depth` levels, files that call the name without importing it, and test files that call the name.
+- Imports: the file's direct imports that resolve to an indexed file, by line, and the imports that do not resolve.
+- Imported by: direct importers that are not test files, with the count of non-test files that import the file within `depth` levels. Test files that import it directly are counted on a separate line.
+- Tests to run: the test files `affected_tests` would pick for this file, each with its strongest reason.
+- Calls are matched by name, so counts may include unrelated symbols with the same name, most often the name-only ones. The text says when a section was cut to `limit`.
+
+The same output is available from the terminal with `repolens brief <file> [--depth <n>] [--limit <n>] [--json] [--index <name>]`.
 
 ## similar_code
 
