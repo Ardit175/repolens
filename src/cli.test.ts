@@ -756,6 +756,62 @@ describe('repolens index, search and doctor with a store', () => {
     expect(err).toContain('must be at most 50');
   });
 
+  it('brief prints the symbols, imports, importers and tests of a file', async () => {
+    const { deps } = memory();
+    write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
+    write('src/b.ts', 'export function b() { return 1; }\n');
+    write('src/b.test.ts', "import { b } from './b.js';\nexport const t = b();\n");
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'brief', 'src/b.ts', '--depth', '2', '--limit', '5');
+    expect(out).toContain('src/b.ts (typescript, 1 lines)');
+    expect(out).toContain('b (function) lines 1-1  used by 1 importing file, 1 test');
+    expect(out).toContain('Imported by (1 direct, 1 within depth 2):\n  src/a.ts  line 1');
+    expect(out).toContain('Tests to run (1):\n  src/b.test.ts');
+    expect(out.endsWith('\n')).toBe(true);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('brief --json prints the brief as JSON', async () => {
+    const { deps } = memory();
+    write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
+    write('src/b.ts', 'export function b() { return 1; }\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'brief', 'src/a.ts', '--json');
+    const result = JSON.parse(out) as {
+      path: string;
+      symbols: { name: string; importedBy: number }[];
+      imports: { path: string }[];
+      counts: { importers: number };
+    };
+    expect(result.path).toBe('src/a.ts');
+    expect(result.symbols).toMatchObject([{ name: 'a', importedBy: 0 }]);
+    expect(result.imports).toMatchObject([{ path: 'src/b.ts' }]);
+    expect(result.counts.importers).toBe(0);
+  });
+
+  it('brief reports an unknown file with exit code 1', async () => {
+    const { deps } = memory();
+    write('src/a.ts', 'export function a() { return 1; }\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'brief', 'src/nothing.ts');
+    expect(err).toContain('error: ');
+    expect(err).toContain('src/nothing.ts');
+    expect(out).toBe('');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('brief rejects a bad --depth and a bad --limit', async () => {
+    await run('brief', 'a.ts', '--depth', '6');
+    expect(err).toContain('must be at most 5');
+    expect(process.exitCode).toBe(1);
+    err = '';
+    await run('brief', 'a.ts', '--limit', '51');
+    expect(err).toContain('must be at most 50');
+  });
+
   it('tests prints the tests to run with their reasons', async () => {
     const { deps } = memory();
     write('src/a.ts', 'export function a() { return 1; }\n');
@@ -1932,6 +1988,7 @@ describe('repolens index, search and doctor with a store', () => {
       ['deps', () => ['deps', 'a.ts']],
       ['impact', () => ['impact', 'a.ts']],
       ['context', () => ['context', 'a']],
+      ['brief', () => ['brief', 'a.ts']],
       ['tests', () => ['tests', 'a.ts']],
       ['unused', () => ['unused']],
       ['orphans', () => ['orphans']],
