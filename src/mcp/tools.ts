@@ -1,4 +1,5 @@
 import { formatAffectedTests, getAffectedTests } from '../affected-tests.js';
+import { formatFileBrief, getFileBrief } from '../brief.js';
 import type { Chunk, SymbolKind } from '../chunker/types.js';
 import { formatImportCycles, getImportCycles } from '../cycles.js';
 import {
@@ -807,6 +808,29 @@ export async function untestedChanges(
     return formatUntestedChanges(result);
   } catch (error) {
     if (error instanceof GitError || error instanceof RangeError) {
+      throw new ToolError(error.message);
+    }
+    throw error;
+  }
+}
+
+export interface FileBriefToolInput {
+  path: string;
+  depth?: number | undefined;
+  limit?: number | undefined;
+}
+
+/** One file's symbols with how many files use each, its imports, its importers and the tests to run. */
+export async function fileBrief(runtime: Runtime, input: FileBriefToolInput): Promise<string> {
+  try {
+    const brief = await getFileBrief(runtime.store, runtime.graph, {
+      path: input.path,
+      ...(input.depth === undefined ? {} : { depth: input.depth }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    });
+    return formatFileBrief(brief);
+  } catch (error) {
+    if (error instanceof UnknownFileError || error instanceof RangeError) {
       throw new ToolError(error.message);
     }
     throw error;

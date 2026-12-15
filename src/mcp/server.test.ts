@@ -37,7 +37,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the twenty-four tools with schemas', async () => {
+  it('identifies itself and advertises the twenty-five tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -48,6 +48,7 @@ describe('repolens MCP server', () => {
       'changed_symbols',
       'co_change_pairs',
       'duplicate_code',
+      'file_brief',
       'file_context',
       'file_dependencies',
       'file_experts',
@@ -184,6 +185,34 @@ describe('repolens MCP server', () => {
     expect((await call('symbol_context', { name: '' })).isError).toBe(true);
     expect((await call('symbol_context', { name: 'login', limit: 51 })).isError).toBe(true);
     expect((await call('symbol_context', { name: 'login', depth: 6 })).isError).toBe(true);
+  });
+
+  it('file_brief lists symbols with their users, imports, importers and tests', async () => {
+    await client.close();
+    await connect(true);
+    const { tools } = await client.listTools();
+    const brief = tools.find((t) => t.name === 'file_brief');
+    expect(brief?.inputSchema.required).toEqual(['path']);
+    expect(brief?.annotations?.readOnlyHint).toBe(true);
+    const found = await call('file_brief', { path: 'src/auth.ts' });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('src/auth.ts (typescript, 7 lines)');
+    expect(found.text).toContain('AuthService.login (method) lines 2-4  used by 1 test');
+    expect(found.text).toContain("src/db.ts  line 1  './db.js'");
+    expect(found.text).toContain('Tests to run (1):\n  src/auth.test.ts');
+    const db = await call('file_brief', { path: 'src/db.ts', depth: 1, limit: 5 });
+    expect(db.isError).toBe(false);
+    expect(db.text).toContain('openDatabase (function) lines 1-3  used by 1 importing file');
+    expect(db.text).toContain("src/auth.ts  line 1  './db.js'");
+  });
+
+  it('file_brief reports an unknown file and bad input as errors', async () => {
+    const missing = await call('file_brief', { path: 'src/nothing.ts' });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain('src/nothing.ts');
+    expect((await call('file_brief', { path: '' })).isError).toBe(true);
+    expect((await call('file_brief', { path: 'src/db.ts', limit: 51 })).isError).toBe(true);
+    expect((await call('file_brief', { path: 'src/db.ts', depth: 6 })).isError).toBe(true);
   });
 
   it('symbol_context reports a path filter that matches nothing', async () => {

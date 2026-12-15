@@ -14,6 +14,7 @@ import {
   changeImpact,
   changedSymbols,
   coChangePairs,
+  fileBrief,
   fileContext,
   fileDependencies,
   fileExperts,
@@ -817,5 +818,20 @@ describe('duplicateCode', () => {
     const error = await duplicateCode(await seededRuntime(), { limit: 0 }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(RangeError);
     expect(error).not.toBeInstanceOf(ToolError);
+  });
+});
+
+describe('fileBrief', () => {
+  it('summarises a file and passes depth and limit through', async () => {
+    const text = await fileBrief(runtime, { path: 'src/db.ts', depth: 1, limit: 1 });
+    expect(text).toContain('src/db.ts (typescript, 3 lines)');
+    expect(text).toContain('openDatabase (function) lines 1-3');
+  });
+
+  it('turns an unknown file and an out-of-range limit into ToolErrors', async () => {
+    await expect(fileBrief(runtime, { path: 'src/nothing.ts' })).rejects.toBeInstanceOf(ToolError);
+    await expect(fileBrief(runtime, { path: 'src/db.ts', limit: 51 })).rejects.toThrow(
+      'limit must be an integer from 1 to 50',
+    );
   });
 });

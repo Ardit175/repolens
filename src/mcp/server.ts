@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { MAX_CHANGED_FILES, MAX_TESTS_DEPTH } from '../affected-tests.js';
+import { DEFAULT_BRIEF_LIMIT, MAX_BRIEF_LIMIT } from '../brief.js';
 import { DEFAULT_CONTEXT_LIMIT, MAX_CONTEXT_LIMIT } from '../context.js';
 import { MAX_DEPS_DEPTH } from '../deps.js';
 import { DEFAULT_MIN_COUPLING, DEFAULT_MIN_TOGETHER, MAX_COCHANGE_LIMIT } from '../cochange.js';
@@ -42,6 +43,7 @@ import {
   duplicateCode,
   similarCode,
   symbolContext,
+  fileBrief,
   symbolOutline,
   ToolError,
   unimportedFiles,
@@ -640,6 +642,37 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => symbolContext(runtime, input)),
+  );
+
+  server.registerTool(
+    'file_brief',
+    {
+      description:
+        'Gives everything to know before editing one file in a single call: its symbols with how many other files call each (split into files that import it, files that match by name only, and test files), what it imports, which files import it, and which test files to run. Use it to size up a file before changing it; use file_context when you need its code and symbol_context for one symbol. Calls are matched by name, so name-only counts may include unrelated symbols with the same name.',
+      inputSchema: {
+        path: z.string().min(1).describe('Indexed file path, e.g. "src/auth.ts"'),
+        depth: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TESTS_DEPTH)
+          .optional()
+          .describe(
+            `Import levels to follow to importers and tests, 1-${MAX_TESTS_DEPTH}, default 3`,
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_BRIEF_LIMIT)
+          .optional()
+          .describe(
+            `How many entries to list per section, 1-${MAX_BRIEF_LIMIT}, default ${DEFAULT_BRIEF_LIMIT}`,
+          ),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => fileBrief(runtime, input)),
   );
 
   server.registerTool(
