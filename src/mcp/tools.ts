@@ -1,6 +1,7 @@
 import { formatAffectedTests, getAffectedTests } from '../affected-tests.js';
 import { formatFileBrief, getFileBrief } from '../brief.js';
 import type { Chunk, SymbolKind } from '../chunker/types.js';
+import { formatTaskContext, getTaskContext } from '../task.js';
 import { formatImportCycles, getImportCycles } from '../cycles.js';
 import {
   formatFileDependencies,
@@ -833,6 +834,35 @@ export async function fileBrief(runtime: Runtime, input: FileBriefToolInput): Pr
     if (error instanceof UnknownFileError || error instanceof RangeError) {
       throw new ToolError(error.message);
     }
+    throw error;
+  }
+}
+
+export interface TaskContextToolInput {
+  query: string;
+  path?: string | undefined;
+  language?: string | undefined;
+  mode?: SearchMode | undefined;
+  files?: number | undefined;
+  depth?: number | undefined;
+  include_tests?: boolean | undefined;
+}
+
+/** Where to start for a task in plain words: matching files, how they import each other and the tests to run. */
+export async function taskContext(runtime: Runtime, input: TaskContextToolInput): Promise<string> {
+  try {
+    const context = await getTaskContext(runtime.store, runtime.graph, runtime.embeddings, {
+      query: input.query,
+      ...(input.path === undefined ? {} : { path: input.path }),
+      ...(input.language === undefined ? {} : { language: input.language }),
+      ...(input.mode === undefined ? {} : { mode: input.mode }),
+      ...(input.files === undefined ? {} : { files: input.files }),
+      ...(input.depth === undefined ? {} : { depth: input.depth }),
+      ...(input.include_tests === undefined ? {} : { includeTests: input.include_tests }),
+    });
+    return formatTaskContext(context);
+  } catch (error) {
+    if (error instanceof RangeError) throw new ToolError(error.message);
     throw error;
   }
 }

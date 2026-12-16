@@ -16,6 +16,7 @@ import { MAX_DUPLICATE_GROUPS } from '../duplicates.js';
 import { DEFAULT_REVIEW_LIMIT, MAX_REVIEW_LIMIT } from '../review.js';
 import { DEFAULT_UNTESTED_LIMIT, MAX_UNTESTED_LIMIT } from '../untested.js';
 import { MAX_SIMILAR_LIMIT } from '../similar.js';
+import { DEFAULT_TASK_FILES, MAX_TASK_FILES } from '../task.js';
 import type { Runtime } from '../runtime.js';
 import {
   affectedTests,
@@ -45,6 +46,7 @@ import {
   symbolContext,
   fileBrief,
   symbolOutline,
+  taskContext,
   ToolError,
   unimportedFiles,
   unusedSymbols,
@@ -673,6 +675,45 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => fileBrief(runtime, input)),
+  );
+
+  server.registerTool(
+    'task_context',
+    {
+      description:
+        'The place to start for a task described in plain words: in one call it gives the best matching files with the symbols that matched in each, how those files import each other, and which tests to run. Use search_code for raw hits, and file_brief or symbol_context to go deeper into one file or symbol. Test files are left out of the files to look at unless include_tests is set. Matches are semantic and name based, links are resolved by path, and test reasons come from imports or names, so name-only reasons need a check.',
+      inputSchema: {
+        query: z.string().min(1).describe('The task, in plain language'),
+        path: z.string().optional().describe('Only files under this directory, e.g. "src/"'),
+        language: z.string().optional().describe('Only this language, e.g. "typescript"'),
+        mode: z
+          .enum(['hybrid', 'semantic'])
+          .optional()
+          .describe(
+            'hybrid (default) ranks exact symbol-name matches first; semantic uses vector similarity only',
+          ),
+        files: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TASK_FILES)
+          .optional()
+          .describe(`How many files to return, 1-${MAX_TASK_FILES}, default ${DEFAULT_TASK_FILES}`),
+        depth: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_TESTS_DEPTH)
+          .optional()
+          .describe(`Import levels to follow to tests, 1-${MAX_TESTS_DEPTH}, default 3`),
+        include_tests: z
+          .boolean()
+          .optional()
+          .describe('Also list test files among the files to look at, default false'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => taskContext(runtime, input)),
   );
 
   server.registerTool(

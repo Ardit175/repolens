@@ -26,6 +26,7 @@ import {
   listFiles,
   MAX_GRAPH_LEVEL_NODES,
   searchCode,
+  taskContext,
   duplicateCode,
   similarCode,
   symbolOutline,
@@ -833,5 +834,50 @@ describe('fileBrief', () => {
     await expect(fileBrief(runtime, { path: 'src/db.ts', limit: 51 })).rejects.toThrow(
       'limit must be an integer from 1 to 50',
     );
+  });
+});
+
+describe('taskContext', () => {
+  it('returns matching files with their symbols', async () => {
+    const text = await taskContext(runtime, { query: 'openDatabase url connected' });
+    expect(text).toContain('Task: openDatabase url connected');
+    expect(text).toContain('src/db.ts (typescript)');
+    expect(text).toContain('openDatabase (function) lines 1-3');
+    expect(text).toContain('Tests to run');
+  });
+
+  it('passes files, depth, mode, path and language through', async () => {
+    const text = await taskContext(runtime, {
+      query: 'login',
+      files: 1,
+      depth: 1,
+      mode: 'semantic',
+      path: 'src/',
+      language: 'typescript',
+    });
+    expect(text).toContain('Files to look at (1 of');
+    expect(text).not.toContain('scripts/seed.py');
+  });
+
+  it('leaves test files out unless include_tests is set', async () => {
+    const withTests = await seededRuntime({ withTests: true });
+    const hidden = await taskContext(withTests, { query: 'checksLogin', files: 20 });
+    expect(hidden).not.toMatch(/^\d+\. src\/auth\.test\.ts/m);
+    const shown = await taskContext(withTests, {
+      query: 'checksLogin',
+      files: 20,
+      include_tests: true,
+    });
+    expect(shown).toMatch(/^\d+\. src\/auth\.test\.ts/m);
+  });
+
+  it('turns bad input into ToolErrors', async () => {
+    await expect(taskContext(runtime, { query: 'login', files: 0 })).rejects.toBeInstanceOf(
+      ToolError,
+    );
+    await expect(taskContext(runtime, { query: 'login', depth: 6 })).rejects.toThrow(
+      'depth must be an integer from 1 to 5',
+    );
+    await expect(taskContext(runtime, { query: '  ' })).rejects.toThrow('query must not be empty');
   });
 });

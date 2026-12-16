@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers twenty-five read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers twenty-six read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
 
 | Tool                | Arguments                                                                                                                                                                                                                | Returns                                                                                                                                                   |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,6 +25,7 @@
 | `untested_changes`  | optional `ref`, `path` (file or directory), `language`, `depth` (1-5, default 3), `limit` (1-50, default 20); needs `serve --root` or `--watch`                                                                          | Functions and methods changed in a pending change that no test calls, and those tests call only by name                                                   |
 | `symbol_context`    | `name` (or `Class.method`); optional `path`, `depth` (1-5, default 3), `limit` (1-50, default 20)                                                                                                                        | One symbol's code with what it calls, who calls it and which tests call it, in one call                                                                   |
 | `file_brief`        | `path`; optional `depth` (1-5, default 3), `limit` (1-50, default 20)                                                                                                                                                    | One file's symbols with how many files use each, its imports, its importers and the tests to run, in one call                                             |
+| `task_context`      | `query`; optional `path`, `language`, `mode` (`hybrid` or `semantic`), `files` (1-20, default 5), `depth` (1-5, default 3), `include_tests`                                                                              | The best matching files with the symbols that matched in each, how those files import each other and the tests to run, in one call                        |
 | `similar_code`      | `path`; optional `symbol`, `scope`, `language`, `include_same_file`, `limit` (1-50, default 10), `min_score` (0-1, default 0.8)                                                                                          | Code elsewhere in the index that is close in meaning to a file or one of its symbols, with scores                                                         |
 | `duplicate_code`    | optional `path` prefix, `language`, `include_tests`, `min_score` (0-1, default 0.95), `limit` (1-50, default 20)                                                                                                         | Groups of near-duplicate chunks across the index, with the best and weakest score of each group                                                           |
 | `symbol_outline`    | optional `path` (file or directory), `language`, `kinds`                                                                                                                                                                 | The symbols of a file or of every file under a directory, with kind and lines but no code                                                                 |
@@ -338,6 +339,21 @@ Rules:
 - Calls are matched by name, so counts may include unrelated symbols with the same name, most often the name-only ones. The text says when a section was cut to `limit`.
 
 The same output is available from the terminal with `repolens brief <file> [--depth <n>] [--limit <n>] [--json] [--index <name>]`.
+
+## task_context
+
+The place to start for a task described in plain words. In one call it gives the best matching files with the symbols that matched in each, how those files import each other, and which tests to run. Use `search_code` for raw hits, and `file_brief` or `symbol_context` to go deeper into one file or symbol.
+
+Arguments are `query` (the task), `path` and `language` (filters), `mode` (`hybrid` by default, or `semantic`), `files` (1 to 20, default 5), `depth` (import levels followed to tests, 1 to 5, default 3) and `include_tests` (default false). An empty `query` or an out-of-range `files` or `depth` returns an error result.
+
+Rules:
+
+- Files: the search runs with 50 hits, test files are dropped unless `include_tests` is set, and the hits are grouped by file in the order each file first appears. Each file lists up to 5 matched symbols with their lines and whether they matched by name, plus how many non-test files import it and how many files it imports.
+- Links: resolved imports between the selected files, with the lowest line for each pair.
+- Tests to run: the tests `affected_tests` picks for the selected non-test files, cut to 10, each with its strongest reason.
+- Matches are semantic and name based, links are resolved by path and test reasons by import or name, so name-only reasons need a check. The text says when something was left out because of a limit.
+
+The same output is available from the terminal with `repolens task <description> [--files <n>] [--depth <n>] [--path <prefix>] [--language <name>] [--semantic] [--include-tests] [--json] [--index <name>]`.
 
 ## similar_code
 

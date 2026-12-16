@@ -37,7 +37,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the twenty-five tools with schemas', async () => {
+  it('identifies itself and advertises the twenty-six tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -63,6 +63,7 @@ describe('repolens MCP server', () => {
       'similar_code',
       'symbol_context',
       'symbol_outline',
+      'task_context',
       'unimported_files',
       'untested_changes',
       'unused_symbols',
@@ -213,6 +214,35 @@ describe('repolens MCP server', () => {
     expect((await call('file_brief', { path: '' })).isError).toBe(true);
     expect((await call('file_brief', { path: 'src/db.ts', limit: 51 })).isError).toBe(true);
     expect((await call('file_brief', { path: 'src/db.ts', depth: 6 })).isError).toBe(true);
+  });
+
+  it('task_context returns files, links and tests for a task', async () => {
+    await client.close();
+    await connect(true);
+    const { tools } = await client.listTools();
+    const task = tools.find((t) => t.name === 'task_context');
+    expect(task?.inputSchema.required).toEqual(['query']);
+    expect(task?.annotations?.readOnlyHint).toBe(true);
+    const found = await call('task_context', { query: 'AuthService.login', files: 2 });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('Task: AuthService.login');
+    expect(found.text).toMatch(/1\. src\/auth\.ts \(typescript\)/);
+    expect(found.text).toContain('Tests to run');
+    const semantic = await call('task_context', {
+      query: 'login',
+      mode: 'semantic',
+      depth: 1,
+      include_tests: true,
+    });
+    expect(semantic.isError).toBe(false);
+  });
+
+  it('task_context reports bad input as errors', async () => {
+    expect((await call('task_context', { query: '' })).isError).toBe(true);
+    expect((await call('task_context', { query: 'login', files: 0 })).isError).toBe(true);
+    expect((await call('task_context', { query: 'login', files: 21 })).isError).toBe(true);
+    expect((await call('task_context', { query: 'login', depth: 6 })).isError).toBe(true);
+    expect((await call('task_context', { query: 'login', mode: 'bogus' })).isError).toBe(true);
   });
 
   it('symbol_context reports a path filter that matches nothing', async () => {

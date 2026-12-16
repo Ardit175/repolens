@@ -132,7 +132,10 @@ export async function searchIndex(options: SearchOptions): Promise<RankedHit[]> 
 }
 
 /** Describes how a hit was found: `score 0.912`, `score 0.912, name match` or `name match`. */
-export function describeMatch({ score, nameMatch }: RankedHit): string {
+export function describeMatch({
+  score,
+  nameMatch,
+}: Pick<RankedHit, 'score' | 'nameMatch'>): string {
   const parts: string[] = [];
   if (score !== null) parts.push(`score ${score.toFixed(3)}`);
   if (nameMatch) parts.push('name match');
