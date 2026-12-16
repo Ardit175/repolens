@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.23.0](https://github.com/Ardit175/repolens/compare/repolens-v0.22.0...repolens-v0.23.0) (2026-12-16)
+
+
+### Features
+
+* add file_brief tool and repolens brief ([2398c88](https://github.com/Ardit175/repolens/commit/2398c8879bd31abc5e1b72997510f41d8e957e83))
+* add repolens brief ([7756a1c](https://github.com/Ardit175/repolens/commit/7756a1c2be5acb574a8c899af3adf72ab6340d9c))
+* add repolens context ([8307ea8](https://github.com/Ardit175/repolens/commit/8307ea839080a5ea0253fbe14f1662887c7b3544))
+* add symbol_context and fix diff parsing with diff.noprefix ([de42097](https://github.com/Ardit175/repolens/commit/de42097af5ef07de191dcb6fa2b85fa2dbfec95c))
+* add task_context tool and repolens task ([2ac6005](https://github.com/Ardit175/repolens/commit/2ac6005dd1d4ca5184d62ad52259c391b905bd4a))
+* add the file_brief MCP tool ([88b8f7c](https://github.com/Ardit175/repolens/commit/88b8f7c21766d94f080415c0275bbdc67b814811))
+* add the symbol_context MCP tool ([c08011d](https://github.com/Ardit175/repolens/commit/c08011d683e1d5ddd232ad3e3c70ae61c76ff471))
+* add the task_context MCP tool and repolens task ([e4dbc61](https://github.com/Ardit175/repolens/commit/e4dbc616dc5b93ca1c6b2893e65d8325616824a5))
+* gather a file's symbols, usage, imports, importers and tests in one brief ([065a759](https://github.com/Ardit175/repolens/commit/065a759fa127bc2e89c729d41da36cc2cb8102d6))
+* gather a symbol's code, callees, callers and tests in one context ([5177e54](https://github.com/Ardit175/repolens/commit/5177e546210323b174b1f580e5ba28f37b46d2d5))
+* gather the files, matches, links and tests to start a task from ([5b1bcf5](https://github.com/Ardit175/repolens/commit/5b1bcf55f0286c28054828e492b28b1843ff0a99))
+
+
+### Bug Fixes
+
+* pass explicit diff prefixes so diff.noprefix cannot break diff parsing ([54fab7c](https://github.com/Ardit175/repolens/commit/54fab7c8839f019d7dc4888e40a885d4c4f6ec5d))
+
 ## [0.22.0](https://github.com/Ardit175/repolens/compare/repolens-v0.21.0...repolens-v0.22.0) (2026-12-12)
 
 
