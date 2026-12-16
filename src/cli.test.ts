@@ -812,6 +812,59 @@ describe('repolens index, search and doctor with a store', () => {
     expect(err).toContain('must be at most 50');
   });
 
+  it('task prints files, links and tests for a description', async () => {
+    const { deps } = memory();
+    write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
+    write('src/b.ts', 'export function b() { return 1; }\n');
+    write('src/b.test.ts', "import { b } from './b.js';\nexport const t = b();\n");
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'task', 'b function', '--files', '3', '--depth', '2', '--semantic');
+    expect(out).toContain('Task: b function');
+    expect(out).toContain('src/b.ts (typescript)');
+    expect(out).toContain('Tests to run');
+    expect(out.endsWith('\n')).toBe(true);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('task --json prints the context as JSON and honours --path, --language and --include-tests', async () => {
+    const { deps } = memory();
+    write('src/a.ts', 'export function a() { return 1; }\n');
+    write('src/a.test.ts', "import { a } from './a.js';\nexport const t = a();\n");
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'task', 'a', '--json', '--path', 'src/', '--language', 'typescript');
+    const result = JSON.parse(out) as {
+      query: string;
+      files: { path: string }[];
+      tests: { path: string }[];
+    };
+    expect(result.query).toBe('a');
+    expect(result.files.map((f) => f.path)).toEqual(['src/a.ts']);
+    expect(result.tests.map((t) => t.path)).toEqual(['src/a.test.ts']);
+    out = '';
+    await runWith(deps, 'task', 'a', '--json', '--include-tests');
+    const withTests = JSON.parse(out) as { files: { path: string }[] };
+    expect(withTests.files.map((f) => f.path)).toContain('src/a.test.ts');
+  });
+
+  it('task rejects a bad --files and a bad --depth', async () => {
+    await run('task', 'a', '--files', '21');
+    expect(err).toContain('must be at most 20');
+    expect(process.exitCode).toBe(1);
+    err = '';
+    await run('task', 'a', '--depth', '6');
+    expect(err).toContain('must be at most 5');
+  });
+
+  it('task reports an empty description with exit code 1', async () => {
+    const { deps } = memory();
+    await runWith(deps, 'task', ' ');
+    expect(err).toContain('error: query must not be empty');
+    expect(out).toBe('');
+    expect(process.exitCode).toBe(1);
+  });
+
   it('tests prints the tests to run with their reasons', async () => {
     const { deps } = memory();
     write('src/a.ts', 'export function a() { return 1; }\n');
@@ -1989,6 +2042,7 @@ describe('repolens index, search and doctor with a store', () => {
       ['impact', () => ['impact', 'a.ts']],
       ['context', () => ['context', 'a']],
       ['brief', () => ['brief', 'a.ts']],
+      ['task', () => ['task', 'a']],
       ['tests', () => ['tests', 'a.ts']],
       ['unused', () => ['unused']],
       ['orphans', () => ['orphans']],

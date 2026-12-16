@@ -19,6 +19,7 @@ import {
   MAX_CHANGED_FILES,
   MAX_TESTS_DEPTH,
 } from './affected-tests.js';
+import { DEFAULT_TASK_FILES, formatTaskContext, getTaskContext, MAX_TASK_FILES } from './task.js';
 import { DEFAULT_BRIEF_LIMIT, formatFileBrief, getFileBrief, MAX_BRIEF_LIMIT } from './brief.js';
 import {
   DEFAULT_CONTEXT_LIMIT,
@@ -206,6 +207,7 @@ const parseReviewLimit = parseLimitUpTo(MAX_REVIEW_LIMIT);
 const parseUntestedLimit = parseLimitUpTo(MAX_UNTESTED_LIMIT);
 const parseContextLimit = parseLimitUpTo(MAX_CONTEXT_LIMIT);
 const parseBriefLimit = parseLimitUpTo(MAX_BRIEF_LIMIT);
+const parseTaskFiles = parseLimitUpTo(MAX_TASK_FILES);
 
 function parseMinTogether(value: string): number {
   const count = parsePositiveInt(value);
@@ -832,6 +834,60 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
           limit: options.limit,
         });
         io.out((options.json ? JSON.stringify(result, null, 2) : formatFileBrief(result)) + '\n');
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('task')
+      .description('Find where to start for a task: matching files, their links and tests to run')
+      .argument('<description>', 'the task, in plain words')
+      .option(
+        '--files <n>',
+        `how many files to return, 1 to ${MAX_TASK_FILES}`,
+        parseTaskFiles,
+        DEFAULT_TASK_FILES,
+      )
+      .option(
+        '--depth <n>',
+        `import levels to follow to tests, 1 to ${MAX_TESTS_DEPTH}`,
+        parseTestsDepth,
+        DEFAULT_TESTS_DEPTH,
+      )
+      .option('--path <prefix>', 'only files under this directory, e.g. src/')
+      .option('--language <name>', 'only this language, e.g. typescript')
+      .option('--semantic', 'vector similarity only, without boosting exact symbol names')
+      .option('--include-tests', 'also list test files among the files to look at')
+      .option('--json', 'print the task context as JSON'),
+  ).action(
+    async (
+      description: string,
+      options: {
+        files: number;
+        depth: number;
+        path?: string;
+        language?: string;
+        semantic?: boolean;
+        includeTests?: boolean;
+        json?: boolean;
+        index?: string;
+      },
+    ) => {
+      try {
+        const { store, graph, embeddings } = deps.createRuntime(options.index);
+        const result = await getTaskContext(store, graph, embeddings, {
+          query: description,
+          files: options.files,
+          depth: options.depth,
+          mode: options.semantic ? 'semantic' : 'hybrid',
+          ...(options.path === undefined ? {} : { path: options.path }),
+          ...(options.language === undefined ? {} : { language: options.language }),
+          ...(options.includeTests ? { includeTests: true } : {}),
+        });
+        io.out((options.json ? JSON.stringify(result, null, 2) : formatTaskContext(result)) + '\n');
       } catch (error) {
         fail(io, error);
       }
