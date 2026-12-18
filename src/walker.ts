@@ -18,7 +18,10 @@ const DEFAULT_MAX_FILE_SIZE = 1_048_576;
 const ALWAYS_SKIPPED = new Set(['.git', 'node_modules']);
 const BINARY_SNIFF_BYTES = 8000;
 
-/** A .gitignore plus the directory (relative to root, posix) it applies beneath. */
+/** Read in this order in every directory, so a .repolensignore pattern beats the .gitignore beside it. */
+const IGNORE_FILES = ['.gitignore', '.repolensignore'] as const;
+
+/** One ignore file plus the directory (relative to root, posix) it applies beneath. */
 interface Rules {
   base: string;
   matcher: Ignore;
@@ -44,16 +47,21 @@ export async function walkFiles(root: string, opts: WalkOptions = {}): Promise<W
   return results;
 }
 
-async function loadRules(absDir: string, relDir: string): Promise<Rules | null> {
-  try {
-    const content = await fs.readFile(path.join(absDir, '.gitignore'), 'utf8');
-    return { base: relDir, matcher: ignore().add(content) };
-  } catch {
-    return null;
+/** Loads the ignore files present in one directory, in IGNORE_FILES order. Missing or unreadable files give no rules. */
+async function loadRules(absDir: string, relDir: string): Promise<Rules[]> {
+  const loaded: Rules[] = [];
+  for (const name of IGNORE_FILES) {
+    try {
+      const content = await fs.readFile(path.join(absDir, name), 'utf8');
+      loaded.push({ base: relDir, matcher: ignore().add(content) });
+    } catch {
+      continue;
+    }
   }
+  return loaded;
 }
 
-/** Deeper .gitignore files override shallower ones, so the last decisive answer wins. */
+/** Later rules override earlier ones (deeper directories, then .repolensignore), so the last decisive answer wins. */
 function isIgnored(rules: Rules[], relPath: string, isDir: boolean): boolean {
   let ignored = false;
   for (const { base, matcher } of rules) {
@@ -68,9 +76,9 @@ function isIgnored(rules: Rules[], relPath: string, isDir: boolean): boolean {
 /**
  * Builds a predicate telling whether the walker would skip a POSIX path relative to `root`:
  * a path segment in the always-skipped set, or the path or an ancestor directory matched by
- * the root or a nested .gitignore. An fs event does not say whether a path is a file or a
- * directory, so the full path is tested as both. `.gitignore` files themselves are never
- * ignored, because editing one changes what the walker sees.
+ * the root or a nested .gitignore or .repolensignore. An fs event does not say whether a path
+ * is a file or a directory, so the full path is tested as both. The ignore files themselves are
+ * never ignored, because editing one changes what the walker sees.
  */
 export async function loadIgnoreFilter(root: string): Promise<(relativePath: string) => boolean> {
   const all: Rules[] = [];
@@ -82,7 +90,7 @@ export async function loadIgnoreFilter(root: string): Promise<(relativePath: str
   return (relativePath) => {
     const segments = relativePath.split('/').filter((segment) => segment !== '');
     if (segments.some((segment) => ALWAYS_SKIPPED.has(segment))) return true;
-    if (segments.at(-1) === '.gitignore') return false;
+    if (IGNORE_FILES.some((name) => name === segments.at(-1))) return false;
 
     for (let end = 1; end < segments.length; end++) {
       const ancestor = segments.slice(0, end).join('/');
@@ -94,7 +102,7 @@ export async function loadIgnoreFilter(root: string): Promise<(relativePath: str
   };
 }
 
-/** Gathers the .gitignore files the walker would read, descending only into directories it would enter. */
+/** Gathers the ignore files the walker would read, descending only into directories it would enter. */
 async function collectRules(
   absDir: string,
   relDir: string,
@@ -102,8 +110,8 @@ async function collectRules(
   out: Rules[],
 ): Promise<void> {
   const own = await loadRules(absDir, relDir);
-  if (own) out.push(own);
-  const rules = own ? [...parentRules, own] : parentRules;
+  out.push(...own);
+  const rules = [...parentRules, ...own];
   const entries = await fs.readdir(absDir, { withFileTypes: true });
 
   for (const entry of entries) {
@@ -122,8 +130,7 @@ async function walkDir(
   absRoot: string,
   out: WalkedFile[],
 ): Promise<void> {
-  const own = await loadRules(absDir, relDir);
-  const rules = own ? [...parentRules, own] : parentRules;
+  const rules = [...parentRules, ...(await loadRules(absDir, relDir))];
   const entries = await fs.readdir(absDir, { withFileTypes: true });
 
   for (const entry of entries) {
