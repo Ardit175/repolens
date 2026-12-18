@@ -18,6 +18,7 @@ import { DEFAULT_UNTESTED_LIMIT, MAX_UNTESTED_LIMIT } from '../untested.js';
 import { MAX_SIMILAR_LIMIT } from '../similar.js';
 import { DEFAULT_TASK_FILES, MAX_TASK_FILES } from '../task.js';
 import type { Runtime } from '../runtime.js';
+import { registerPrompts } from './prompts.js';
 import {
   affectedTests,
   callGraph,
@@ -834,6 +835,8 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     },
     () => respond(() => indexStatus(runtime)),
   );
+
+  registerPrompts(server, runtime);
 
   return server;
 }

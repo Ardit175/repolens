@@ -22,6 +22,16 @@ describe('repolens serve over stdio', () => {
       expect(tools).toHaveLength(26);
       const result = await client.callTool({ name: 'list_files', arguments: {} });
       expect(result.isError).toBe(true);
+      const { prompts } = await client.listPrompts();
+      expect(prompts.map((prompt) => prompt.name).sort()).toEqual([
+        'before_editing',
+        'review_change',
+        'start_task',
+      ]);
+      // The prompt runs its tool, which fails here because the store is unreachable.
+      await expect(
+        client.getPrompt({ name: 'before_editing', arguments: { file: 'src/auth.ts' } }),
+      ).rejects.toThrow(/MCP error/);
     } finally {
       await client.close();
     }
