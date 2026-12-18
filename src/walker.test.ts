@@ -167,3 +167,85 @@ describe('loadIgnoreFilter', () => {
     expect(ignored('README.md')).toBe(false);
   });
 });
+
+describe('.repolensignore', () => {
+  it('excludes files and directories named in the root file', async () => {
+    await write('.repolensignore', 'generated/\n*.snap\n');
+    await write('a.ts');
+    await write('a.snap');
+    await write('generated/x.ts');
+    await write('src/b.snap');
+    expect(await paths()).toEqual(['.repolensignore', 'a.ts']);
+  });
+
+  it('applies a nested file only beneath its directory', async () => {
+    await write('pkg/.repolensignore', '/secret.txt\n*.tmp\n');
+    await write('pkg/secret.txt');
+    await write('pkg/deep/x.tmp');
+    await write('pkg/keep.ts');
+    await write('secret.txt');
+    await write('other/y.tmp');
+    expect(await paths()).toEqual([
+      'other/y.tmp',
+      'pkg/.repolensignore',
+      'pkg/keep.ts',
+      'secret.txt',
+    ]);
+  });
+
+  it('re-includes a file ignored by the .gitignore in the same directory', async () => {
+    await write('.gitignore', '*.log\n');
+    await write('.repolensignore', '!keep.log\n');
+    await write('keep.log');
+    await write('drop.log');
+    expect(await paths()).toEqual(['.gitignore', '.repolensignore', 'keep.log']);
+  });
+
+  it('re-includes a file ignored by a shallower .gitignore', async () => {
+    await write('.gitignore', '*.log\n');
+    await write('sub/.repolensignore', '!keep.log\n');
+    await write('sub/keep.log');
+    await write('sub/drop.log');
+    await write('top.log');
+    expect(await paths()).toEqual(['.gitignore', 'sub/.repolensignore', 'sub/keep.log']);
+  });
+
+  it('beats the .gitignore in the same directory in both directions', async () => {
+    await write('.gitignore', '*.log\n!a.log\n');
+    await write('.repolensignore', 'a.log\n');
+    await write('a.log');
+    expect(await paths()).toEqual(['.gitignore', '.repolensignore']);
+  });
+
+  it('is matched by loadIgnoreFilter exactly as the walker applies it', async () => {
+    await write('.gitignore', '*.log\n');
+    await write('.repolensignore', 'generated/\n!keep.log\n');
+    await write('sub/.repolensignore', '!sub.log\n/local.txt\n');
+    const files = [
+      'keep.log',
+      'drop.log',
+      'generated/x.ts',
+      'sub/sub.log',
+      'sub/other.log',
+      'sub/local.txt',
+      'local.txt',
+      'src/a.ts',
+    ];
+    for (const file of files) await write(file);
+
+    const walked = new Set(await paths());
+    const ignored = await loadIgnoreFilter(root);
+    for (const file of files) expect(ignored(file), file).toBe(!walked.has(file));
+    expect(walked.has('keep.log')).toBe(true);
+    expect(walked.has('sub/sub.log')).toBe(true);
+    expect(walked.has('sub/local.txt')).toBe(false);
+  });
+
+  it('is never ignored by loadIgnoreFilter, so editing it triggers a re-index', async () => {
+    await write('.repolensignore', '.repolensignore\n*.log\n');
+    await write('pkg/.repolensignore', 'x');
+    const ignored = await loadIgnoreFilter(root);
+    expect(ignored('.repolensignore')).toBe(false);
+    expect(ignored('pkg/.repolensignore')).toBe(false);
+  });
+});

@@ -434,6 +434,18 @@ Watching: /home/me/code/web, 4 passes, last pass 12s ago (2026-11-18T10:14:02.31
 
 The same summary is available from the terminal with `repolens status [--index <name>] [--json]`. The terminal version always prints `Watching: no`, because it cannot see a running watcher. It exits with code 0 even when there are warnings.
 
+## Prompts
+
+`repolens serve` also registers three MCP prompts. Clients that support prompts, such as Claude Code, list them as slash commands named `/mcp__repolens__<name>`, for example `/mcp__repolens__review_change`. Each prompt runs one of the tools above and returns a single user message: a short instruction for the model, then the tool's real output between `--- repolens <tool> ---` markers. Prompt arguments are plain strings, and a blank optional argument counts as not given.
+
+| Prompt           | Arguments                                                                     | Runs             | Asks the model to                                                                                                                            |
+| ---------------- | ----------------------------------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `review_change`  | optional `ref` (base branch or commit, default HEAD), optional `focus` (text) | `review_summary` | Review the pending change: check callers of the called symbols, start with the most imported files, name tests, report bugs with `file:line` |
+| `start_task`     | `task` (plain words, not blank), optional `path` (directory filter)           | `task_context`   | Read the listed files, follow the import links, then plan the change and name the tests to run                                               |
+| `before_editing` | `file` (indexed path)                                                         | `file_brief`     | Check widely used symbols and importers before editing, and run the listed tests afterwards                                                  |
+
+A failure comes back as a protocol error whose message is the tool's: `review_change` needs the server to be started with `--root <path>` (or `--watch <path>`), `before_editing` fails for a file that is not indexed, and `start_task` fails for a blank task.
+
 ## Limits
 
 - `search_code` is hybrid by default: identifiers in the query (camelCase, snake_case, `Class.method`, or a one-word query) are matched against symbol names exactly and ranked first, then the semantic hits follow. Pass `mode: "semantic"` for vector similarity only. A name-only hit has no score and is marked `name match`.

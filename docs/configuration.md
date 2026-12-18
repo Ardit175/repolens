@@ -42,6 +42,15 @@ Each index name maps to two Qdrant collections: `<name>` holds the chunks and `<
 
 Every command that reads or writes the index takes `--index <name>` (see above). `index --max-file-size <bytes>` (also accepted by `watch`) skips larger files (default 1 MiB). The walker respects nested `.gitignore` files and skips binary files.
 
+A `.repolensignore` file keeps files out of the index without touching `.gitignore`. It uses the same syntax, works in any directory and is applied after the `.gitignore` in that directory, so its patterns win there. A `!` pattern re-includes a file that a `.gitignore` ignored, as long as the file's parent directory is not itself excluded. `watch` reloads it and re-indexes when it changes.
+
+```gitignore
+# .repolensignore
+docs/generated/
+*.snap
+!dist/keep.js
+```
+
 ## Supported languages
 
 TypeScript, TSX, JavaScript and JSX, Python, C#, Java, Go, Rust, Ruby, PHP, Kotlin, Swift, C, Scala and C++ are chunked per function, method and class, and their imports and calls go into the symbol graph. Other text files are split into 60-line windows and are searchable but have no graph edges.
