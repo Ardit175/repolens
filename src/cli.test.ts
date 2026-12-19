@@ -211,6 +211,7 @@ describe('repolens index, search and doctor with a store', () => {
       graph,
       deps: {
         createRuntime,
+        cwd: () => dir,
         createEmbeddings: () => embeddings,
         listIndexes: async () => indexInfos,
         changedFiles,
@@ -339,6 +340,7 @@ describe('repolens index, search and doctor with a store', () => {
       createRuntime: () => {
         throw new Error('QDRANT_URL is not set.');
       },
+      cwd: () => dir,
       createEmbeddings: () => new FakeEmbeddingProvider(),
       listIndexes: async () => indexInfos,
       changedFiles,
@@ -366,6 +368,7 @@ describe('repolens index, search and doctor with a store', () => {
       createRuntime: () => {
         throw new Error('QDRANT_URL is not set.');
       },
+      cwd: () => dir,
       createEmbeddings: () => new FakeEmbeddingProvider(),
       listIndexes: async () => indexInfos,
       changedFiles,
@@ -2202,6 +2205,167 @@ describe('repolens index, search and doctor with a store', () => {
         '--yes',
       );
       expect(err).toBe('error: boom\n');
+      expect(process.exitCode).toBe(1);
+    });
+  });
+
+  describe('project config (repolens.json)', () => {
+    const writeConfig = (rel: string, config: unknown) =>
+      write(rel, typeof config === 'string' ? config : JSON.stringify(config));
+
+    beforeEach(() => {
+      // A .git directory makes dir the repo root, so the lookup never leaves the temp dir.
+      mkdirSync(path.join(dir, '.git'));
+      vi.stubEnv('REPOLENS_INDEX', '');
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('uses the index from repolens.json in the current directory', async () => {
+      const { deps } = memory();
+      writeConfig('repolens.json', { index: 'proj-a' });
+      await runWith(deps, 'search', 'x');
+      expect(requestedIndexes).toEqual(['proj-a']);
+    });
+
+    it('lets --index win over repolens.json', async () => {
+      const { deps } = memory();
+      writeConfig('repolens.json', { index: 'proj-a' });
+      await runWith(deps, 'search', 'x', '--index', 'other');
+      expect(requestedIndexes).toEqual(['other']);
+    });
+
+    it('lets REPOLENS_INDEX win over repolens.json', async () => {
+      const { deps } = memory();
+      vi.stubEnv('REPOLENS_INDEX', 'envidx');
+      writeConfig('repolens.json', { index: 'proj-a' });
+      await runWith(deps, 'search', 'x');
+      expect(requestedIndexes).toEqual([undefined]);
+      expect(resolveIndexName(requestedIndexes[0])).toBe('envidx');
+    });
+
+    it('passes undefined without a repolens.json', async () => {
+      const { deps } = memory();
+      await runWith(deps, 'search', 'x');
+      expect(requestedIndexes).toEqual([undefined]);
+    });
+
+    it('index <dir> reads repolens.json from that directory, not the current one', async () => {
+      const { deps } = memory();
+      writeConfig('repolens.json', { index: 'from-cwd' });
+      writeConfig('proj/repolens.json', { index: 'from-dir' });
+      write('proj/a.ts', 'export const a = 1;\n');
+      await runWith(deps, 'index', path.join(dir, 'proj'));
+      expect(requestedIndexes).toEqual(['from-dir']);
+      expect(out).toContain('from-dir');
+    });
+
+    it('index <dir> finds a repolens.json in an ancestor below the git root', async () => {
+      const { deps } = memory();
+      writeConfig('repolens.json', { index: 'root-idx' });
+      write('pkg/deep/a.ts', 'export const a = 1;\n');
+      await runWith(deps, 'index', path.join(dir, 'pkg', 'deep'));
+      expect(requestedIndexes).toEqual(['root-idx']);
+    });
+
+    it('serve --watch reads repolens.json from the watched directory', async () => {
+      const { deps } = memory();
+      writeConfig('proj/repolens.json', { index: 'watched' });
+      await runWith(deps, 'serve', '--watch', path.join(dir, 'proj'));
+      expect(requestedIndexes).toEqual(['watched']);
+    });
+
+    it('index --dry-run honours maxFileSize from repolens.json and lets the flag override it', async () => {
+      const { deps } = memory();
+      writeConfig('repolens.json', { maxFileSize: 100 });
+      write('small.ts', 'a');
+      write('big.ts', 'a'.repeat(1000));
+      await runWith(deps, 'index', dir, '--dry-run');
+      expect(out).toMatch(/typescript\s+1\n/);
+      out = '';
+      await runWith(deps, 'index', dir, '--dry-run', '--max-file-size', '5000');
+      expect(out).toMatch(/typescript\s+2\n/);
+    });
+
+    it('fails with exit code 1 on an invalid repolens.json and does not run the action', async () => {
+      const { deps } = memory();
+      writeConfig('repolens.json', { idnex: 'typo' });
+      await expect(runWith(deps, 'search', 'x')).rejects.toThrow();
+      expect(err).toContain(path.join(dir, 'repolens.json'));
+      expect(err).toContain('unknown key');
+      expect(process.exitCode).toBe(1);
+      expect(requestedIndexes).toEqual([]);
+      expect(out).toBe('');
+    });
+
+    it('main reports an invalid repolens.json without throwing', async () => {
+      writeConfig('repolens.json', '{ not json');
+      const cwd = vi.spyOn(process, 'cwd').mockReturnValue(dir);
+      await run('status');
+      cwd.mockRestore();
+      expect(err).toContain('invalid JSON');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('indexes and drop ignore a broken repolens.json', async () => {
+      const { deps } = memory();
+      writeConfig('repolens.json', { bad: true });
+      await runWith(deps, 'indexes');
+      expect(err).toBe('');
+      await runWith(deps, 'drop', 'x', '--yes');
+      expect(dropCalls).toEqual(['x']);
+      expect(err).toBe('');
+      expect(process.exitCode).toBeUndefined();
+    });
+  });
+
+  describe('init', () => {
+    it('creates repolens.json named after the directory', async () => {
+      const project = path.join(dir, 'My Repo');
+      mkdirSync(project);
+      await run('init', project);
+      expect(JSON.parse(readFileSync(path.join(project, 'repolens.json'), 'utf8'))).toEqual({
+        index: 'my-repo',
+      });
+      expect(out).toContain('created repolens.json (index "my-repo")');
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it('--index and --mcp also write .mcp.json, and a re-run is unchanged', async () => {
+      await run('init', dir, '--index', 'x', '--mcp');
+      const mcp = JSON.parse(readFileSync(path.join(dir, '.mcp.json'), 'utf8')) as {
+        mcpServers: Record<string, unknown>;
+      };
+      expect(mcp.mcpServers).toHaveProperty('repolens');
+      expect(out).toContain('created .mcp.json');
+      out = '';
+      await run('init', dir, '--index', 'x', '--mcp');
+      expect(out).toContain('unchanged repolens.json');
+      expect(out).toContain('unchanged .mcp.json');
+    });
+
+    it('skips an existing different config and overwrites it with --force', async () => {
+      write('repolens.json', '{"index":"old"}');
+      await run('init', dir, '--index', 'new');
+      expect(out).toContain('skipped repolens.json');
+      expect(JSON.parse(readFileSync(path.join(dir, 'repolens.json'), 'utf8'))).toEqual({
+        index: 'old',
+      });
+      await run('init', dir, '--index', 'new', '--force');
+      expect(JSON.parse(readFileSync(path.join(dir, 'repolens.json'), 'utf8'))).toEqual({
+        index: 'new',
+      });
+    });
+
+    it('rejects an invalid index name', async () => {
+      await run('init', dir, '--index', 'bad name');
+      expect(err).toMatch(/^error: .*bad name/);
+      expect(process.exitCode).toBe(1);
+      expect(existsSync(path.join(dir, 'repolens.json'))).toBe(false);
+    });
+
+    it('fails on a missing path', async () => {
+      await run('init', path.join(dir, 'missing'));
+      expect(err).toMatch(/^error: Not a directory/);
       expect(process.exitCode).toBe(1);
     });
   });
