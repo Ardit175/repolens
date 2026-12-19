@@ -90,6 +90,8 @@ import {
   validateIndexName,
   type IndexInfo,
 } from './indexes.js';
+import { loadProjectConfig, defaultIndexName } from './config.js';
+import { formatInitResult, initProject } from './init.js';
 import { createRuntime, type Runtime } from './runtime.js';
 import { formatIndexStatus, getIndexStatus, type WatchState } from './status.js';
 import { InMemoryVectorStore } from './store/index.js';
@@ -121,6 +123,8 @@ const defaultIo: Io = {
 
 export interface Deps {
   createRuntime: (index?: string) => Runtime;
+  /** Directory that commands without a path argument start their repolens.json lookup from. */
+  cwd: () => string;
   listIndexes: () => Promise<IndexInfo[]>;
   changedFiles: (root: string, ref?: string) => Promise<string[]>;
   diffHunks: (root: string, ref?: string) => Promise<FileDiff[]>;
@@ -134,6 +138,7 @@ export interface Deps {
 }
 
 const defaultDeps: Deps = {
+  cwd: () => process.cwd(),
   createRuntime: (index) => createRuntime(process.env, index === undefined ? {} : { index }),
   listIndexes: () => listIndexes(qdrantConnection()),
   changedFiles,
@@ -162,7 +167,7 @@ function parsePositiveInt(value: string): number {
   return Number(value);
 }
 
-const INDEX_OPTION_HELP = 'index name (default: REPOLENS_INDEX or "repolens")';
+const INDEX_OPTION_HELP = 'index name (default: REPOLENS_INDEX, repolens.json or "repolens")';
 
 /** Adds `--index <name>` to a command that talks to the vector store. */
 function withIndexOption(command: Command, help = INDEX_OPTION_HELP): Command {
@@ -438,6 +443,63 @@ function fail(io: Io, error: unknown): void {
   process.exitCode = 1;
 }
 
+/** Commands that never read repolens.json: init writes it, indexes and drop name indexes themselves. */
+const COMMANDS_WITHOUT_CONFIG: readonly string[] = ['init', 'indexes', 'drop'];
+
+/** Where the repolens.json lookup starts: the directory a command works on, else the current one. */
+function configStartDir(command: Command, deps: Deps): string {
+  const name = command.name();
+  const target =
+    name === 'index' || name === 'watch'
+      ? (command.processedArgs[0] as string | undefined)
+      : name === 'serve'
+        ? (command.opts<{ watch?: string }>().watch as string | undefined)
+        : undefined;
+  return target === undefined ? deps.cwd() : path.resolve(deps.cwd(), target);
+}
+
+function declaresOption(command: Command, long: string): boolean {
+  return command.options.some((option) => option.long === long);
+}
+
+/**
+ * Fills --index and --max-file-size from repolens.json when the user did not give them.
+ * Precedence for the index: flag, REPOLENS_INDEX (when non-empty), repolens.json, "repolens".
+ * Precedence for the size: flag, repolens.json, built-in default.
+ */
+function applyProjectConfig(command: Command, deps: Deps, io: Io): void {
+  if (COMMANDS_WITHOUT_CONFIG.includes(command.name())) return;
+  let loaded;
+  try {
+    loaded = loadProjectConfig(configStartDir(command, deps));
+  } catch (error) {
+    fail(io, error);
+    // The message is printed; main() treats a CommanderError as "already reported".
+    throw new CommanderError(1, 'repolens.invalidConfig', String(error));
+  }
+  if (loaded === undefined) return;
+  const { index, maxFileSize } = loaded.config;
+  const given = (name: string): boolean => {
+    const source = command.getOptionValueSource(name);
+    return source !== undefined && source !== 'default';
+  };
+  if (
+    index !== undefined &&
+    declaresOption(command, '--index') &&
+    !given('index') &&
+    !process.env.REPOLENS_INDEX
+  ) {
+    command.setOptionValueWithSource('index', index, 'config');
+  }
+  if (
+    maxFileSize !== undefined &&
+    declaresOption(command, '--max-file-size') &&
+    !given('maxFileSize')
+  ) {
+    command.setOptionValueWithSource('maxFileSize', maxFileSize, 'config');
+  }
+}
+
 export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Command {
   const program = new Command('repolens');
   program
@@ -452,6 +514,10 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       if (error.exitCode !== 0) process.exitCode = 1;
       throw error;
     });
+
+  program.hook('preAction', (_program, actionCommand) => {
+    applyProjectConfig(actionCommand, deps, io);
+  });
 
   withIndexOption(
     program
@@ -641,7 +707,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         '--qdrant',
         'use the Qdrant collection from QDRANT_URL instead of an in-memory store',
       ),
-    'index name with --qdrant (default: REPOLENS_INDEX or "repolens"); ignored for the in-memory store',
+    'index name with --qdrant (default: REPOLENS_INDEX, repolens.json or "repolens"); ignored for the in-memory store',
   ).action(
     async (
       target: string,
@@ -1550,6 +1616,30 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       fail(io, error);
     }
   });
+
+  program
+    .command('init')
+    .description(
+      'Write repolens.json (and with --mcp a Claude Code .mcp.json entry) so this project gets its own index',
+    )
+    .argument('[path]', 'project directory', '.')
+    .option('--index <name>', 'index name (default: the directory name)')
+    .option('--mcp', 'also add the repolens server to .mcp.json')
+    .option('--force', 'overwrite an existing repolens.json or "repolens" server entry')
+    .action((target: string, options: { index?: string; mcp?: boolean; force?: boolean }) => {
+      try {
+        const index = validateIndexName(options.index ?? defaultIndexName(target));
+        const result = initProject({
+          dir: target,
+          index,
+          ...(options.mcp ? { mcp: true } : {}),
+          ...(options.force ? { force: true } : {}),
+        });
+        io.out(formatInitResult(result, index));
+      } catch (error) {
+        fail(io, error);
+      }
+    });
 
   program
     .command('indexes')
