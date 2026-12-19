@@ -6,13 +6,13 @@ repolens reads all settings from environment variables (see `.env.example`). Not
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------- |
 | `QDRANT_URL`                        | Qdrant REST URL, e.g. `http://localhost:6333`. Required by every command except `index --dry-run` and `bench` (without `--qdrant`) | none       |
 | `QDRANT_API_KEY`                    | API key for a secured Qdrant                                                                                                       | none       |
-| `REPOLENS_INDEX`                    | Index to use when `--index` is not given: 1-48 letters, digits, `-` or `_`, not ending in `_graph`                                 | `repolens` |
+| `REPOLENS_INDEX`                    | Index to use when `--index` is not given (it wins over `repolens.json`): 1-48 letters, digits, `-` or `_`, not ending in `_graph`  | `repolens` |
 | `REPOLENS_EMBEDDINGS`               | `auto`, `azure` or `local` (see [providers](providers.md))                                                                         | `auto`     |
 | `AZURE_OPENAI_ENDPOINT`             | Azure OpenAI resource URL                                                                                                          | none       |
 | `AZURE_OPENAI_API_KEY`              | Azure OpenAI key                                                                                                                   | none       |
 | `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` | Deployment name of `text-embedding-3-small`                                                                                        | none       |
 
-Each index name maps to two Qdrant collections: `<name>` holds the chunks and `<name>_graph` the symbol graph. The name comes from `--index`, then `REPOLENS_INDEX`, then `repolens`. It must start with a letter or digit and must not end in `_graph`. Start Qdrant with `docker compose up -d qdrant`.
+Each index name maps to two Qdrant collections: `<name>` holds the chunks and `<name>_graph` the symbol graph. The name comes from `--index`, then `REPOLENS_INDEX`, then the `index` key of `repolens.json`, then `repolens`. It must start with a letter or digit and must not end in `_graph`. Start Qdrant with `docker compose up -d qdrant`.
 
 ## Commands
 
@@ -37,10 +37,37 @@ Each index name maps to two Qdrant collections: `<name>` holds the chunks and `<
 | `repolens context <name>`                | One symbol's code with what it calls, who calls it and which tests call it; `--path`, `--depth` 1 to 5 (default 3), `--limit` 1 to 50 (default 20), `--json`                                                          |
 | `repolens bench <path> --queries <file>` | Index time, search latency and recall; `--mode hybrid\|semantic` (see [benchmarks](benchmarks.md))                                                                                                                    |
 | `repolens status`                        | Shows file, chunk and language counts, provider, vector size and warnings for one index; `--json`                                                                                                                     |
+| `repolens init [path]`                   | Writes `repolens.json` with an index named after the directory; `--index <name>`, `--mcp` also adds the server to `.mcp.json`, `--force` overwrites existing entries                                                  |
 | `repolens indexes`                       | Lists the indexes in Qdrant with chunk, file and dimension counts                                                                                                                                                     |
 | `repolens drop <name> --yes`             | Deletes an index and its graph; refuses without `--yes`                                                                                                                                                               |
 
 Every command that reads or writes the index takes `--index <name>` (see above). `index --max-file-size <bytes>` (also accepted by `watch`) skips larger files (default 1 MiB). The walker respects nested `.gitignore` files and skips binary files.
+
+## Project config (repolens.json)
+
+A `repolens.json` file gives a project its own defaults, so you do not repeat flags. `repolens init` writes one.
+
+```json
+{
+  "index": "my-project",
+  "maxFileSize": 524288
+}
+```
+
+Keys:
+
+- `index`: the index name, with the same rules as `--index`.
+- `maxFileSize`: default for `--max-file-size`, in bytes (a positive integer).
+- `$schema`: optional string, accepted and ignored (for editors).
+
+Lookup: `index` and `watch` start at their path argument, `serve --watch <path>` starts at that path, and every other command starts at the current directory. repolens looks for `repolens.json` there, then in each parent directory, and stops at the directory that contains `.git`. `init`, `indexes` and `drop` never read it.
+
+Precedence:
+
+- Index: `--index`, then `REPOLENS_INDEX` (if not empty), then `repolens.json`, then `repolens`.
+- Max file size: `--max-file-size`, then `repolens.json`, then the built-in default.
+
+Unknown keys, invalid JSON and invalid values are errors: the command prints the file path and the problem, exits with code 1 and does not run.
 
 A `.repolensignore` file keeps files out of the index without touching `.gitignore`. It uses the same syntax, works in any directory and is applied after the `.gitignore` in that directory, so its patterns win there. A `!` pattern re-includes a file that a `.gitignore` ignored, as long as the file's parent directory is not itself excluded. `watch` reloads it and re-indexes when it changes.
 

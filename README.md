@@ -63,7 +63,7 @@ npm run dev -- map -o repolens-map.html   # interactive dependency map, open it 
 
 ### Several repositories
 
-Each index name has its own pair of Qdrant collections, so indexing a second repository does not delete the first one, and a different embedding provider can use its own index. Pick the index with `--index <name>` on `index`, `search`, `watch`, `serve`, `map` and `bench --qdrant`, or with `REPOLENS_INDEX`. Without either, the name is `repolens`.
+Each index name has its own pair of Qdrant collections, so indexing a second repository does not delete the first one, and a different embedding provider can use its own index. Pick the index with `--index <name>` on `index`, `search`, `watch`, `serve`, `map` and `bench --qdrant`, with `REPOLENS_INDEX`, or with the `index` key of a `repolens.json` (see [docs/configuration.md](docs/configuration.md)). Without any of them, the name is `repolens`.
 
 ```bash
 npm run dev -- index ~/code/web --index web
@@ -124,6 +124,12 @@ Claude Code:
 
 ```bash
 claude mcp add repolens --env QDRANT_URL=http://localhost:6333 -- npx -y @ardit175/repolens serve
+```
+
+Or let repolens set up the project: `repolens init --mcp` writes `repolens.json` (an index named after the directory, used by every command run in or under it) and a `.mcp.json` that starts `repolens serve --watch .`. Commit both files so the whole team shares the setup.
+
+```bash
+npx -y @ardit175/repolens init --mcp
 ```
 
 Claude Desktop (`claude_desktop_config.json`):
