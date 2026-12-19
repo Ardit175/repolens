@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.24.0](https://github.com/Ardit175/repolens/compare/repolens-v0.23.0...repolens-v0.24.0) (2026-12-19)
+
+
+### Features
+
+* add .repolensignore and MCP prompts ([a3d3f9f](https://github.com/Ardit175/repolens/commit/a3d3f9fbd3399441689f8f07b918990808a7f3c0))
+* add repolens.json project config and repolens init ([24143f3](https://github.com/Ardit175/repolens/commit/24143f3a4555cf0d4d05d13f99a4eba0b78045f6))
+* add review_change, start_task and before_editing MCP prompts ([ccec3bb](https://github.com/Ardit175/repolens/commit/ccec3bb0a9f8aa2f97d215fe1d44b311bd847d5a))
+* apply repolens.json in the cli and add repolens init ([d45471a](https://github.com/Ardit175/repolens/commit/d45471a8faa7e50fc23275aa9d1b3684e0e370c5))
+* load and validate a per-project repolens.json config ([e26ce37](https://github.com/Ardit175/repolens/commit/e26ce37d0cafbe6869329a192cab99e221b69f99))
+* read .repolensignore files in the walker and watch filter ([983945e](https://github.com/Ardit175/repolens/commit/983945ea74a63eb16b1110d42ecd865f0164b19c))
+* write repolens.json and merge the server into .mcp.json ([71f2e30](https://github.com/Ardit175/repolens/commit/71f2e3066c56d658faad585fc1a47636e18d45cc))
+
 ## [0.23.0](https://github.com/Ardit175/repolens/compare/repolens-v0.22.0...repolens-v0.23.0) (2026-12-16)
 
 
