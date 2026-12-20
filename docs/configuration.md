@@ -35,6 +35,7 @@ Each index name maps to two Qdrant collections: `<name>` holds the chunks and `<
 | `repolens review [ref]`                  | One review page: called symbols, changed files by importers and tests to run; `--root`, `--path`, `--language`, `--include-tests`, `--depth` 1 to 5 (default 3), `--limit` 1 to 50 (default 10), `--json`             |
 | `repolens untested [ref]`                | Changed functions no test calls, and those tests call only by name; `--root`, `--path`, `--language`, `--depth` 1 to 5 (default 3), `--limit` 1 to 50 (default 20), `--json`                                          |
 | `repolens context <name>`                | One symbol's code with what it calls, who calls it and which tests call it; `--path`, `--depth` 1 to 5 (default 3), `--limit` 1 to 50 (default 20), `--json`                                                          |
+| `repolens boundaries`                    | Checks the import links against the `boundaries` rules in `repolens.json`; `--path`, `--include-tests`, `--json`. Exits 1 on violations, 2 when no rules are configured                                               |
 | `repolens bench <path> --queries <file>` | Index time, search latency and recall; `--mode hybrid\|semantic` (see [benchmarks](benchmarks.md))                                                                                                                    |
 | `repolens status`                        | Shows file, chunk and language counts, provider, vector size and warnings for one index; `--json`                                                                                                                     |
 | `repolens init [path]`                   | Writes `repolens.json` with an index named after the directory; `--index <name>`, `--mcp` also adds the server to `.mcp.json`, `--force` overwrites existing entries                                                  |
@@ -50,7 +51,15 @@ A `repolens.json` file gives a project its own defaults, so you do not repeat fl
 ```json
 {
   "index": "my-project",
-  "maxFileSize": 524288
+  "maxFileSize": 524288,
+  "boundaries": [
+    {
+      "from": "src/ui",
+      "disallow": ["src/db", "src/internal"],
+      "allow": ["src/db/types"],
+      "description": "The UI talks to the API layer, never to the database"
+    }
+  ]
 }
 ```
 
@@ -58,6 +67,7 @@ Keys:
 
 - `index`: the index name, with the same rules as `--index`.
 - `maxFileSize`: default for `--max-file-size`, in bytes (a positive integer).
+- `boundaries`: up to 100 import rules for `repolens boundaries` and the `boundary_violations` tool (see below).
 - `$schema`: optional string, accepted and ignored (for editors).
 
 Lookup: `index` and `watch` start at their path argument, `serve --watch <path>` starts at that path, and every other command starts at the current directory. repolens looks for `repolens.json` there, then in each parent directory, and stops at the directory that contains `.git`. `init`, `indexes` and `drop` never read it.
@@ -68,6 +78,18 @@ Precedence:
 - Max file size: `--max-file-size`, then `repolens.json`, then the built-in default.
 
 Unknown keys, invalid JSON and invalid values are errors: the command prints the file path and the problem, exits with code 1 and does not run.
+
+### Boundaries
+
+Each rule says which directories may not import which: files under `from` must not import files under any `disallow` directory, except files under an `allow` directory. `description` is optional and is shown with the violations.
+
+- `from`, `disallow` and `allow` are directories relative to the repo root, written with `/` (a leading `./` and a trailing `/` are fine). They match whole path segments, so `src/ui` covers `src/ui/a.ts` and not `src/uikit/a.ts`. `from` may be `.` to cover the whole repo; `disallow` and `allow` entries may not be the root. Absolute paths and `..` segments are errors.
+- `disallow` is a non-empty array. `allow` lists exceptions inside a disallowed directory, such as `src/db/types` above.
+- Unknown keys inside a rule are errors, and every message names the rule, for example `repolens.json: "boundaries[2].disallow" must be a non-empty array of strings`.
+- Test files are skipped as importers unless `--include-tests` (or `include_tests`) is set. An import of a file by itself never counts.
+- A rule whose `from` matches no indexed file gets a warning, since it is usually a typo.
+
+`repolens boundaries` prints the violations and exits with code 1, so it can gate CI after `repolens index`. `repolens serve` reads the same rules for the `boundary_violations` tool.
 
 A `.repolensignore` file keeps files out of the index without touching `.gitignore`. It uses the same syntax, works in any directory and is applied after the `.gitignore` in that directory, so its patterns win there. A `!` pattern re-includes a file that a `.gitignore` ignored, as long as the file's parent directory is not itself excluded. `watch` reloads it and re-indexes when it changes.
 
