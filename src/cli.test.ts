@@ -2034,6 +2034,118 @@ describe('repolens index, search and doctor with a store', () => {
     expect(process.exitCode).toBe(1);
   });
 
+  describe('boundaries', () => {
+    const RULES = {
+      boundaries: [{ from: 'src/ui', disallow: ['src/db'], description: 'UI stays off the db' }],
+    };
+
+    beforeEach(() => {
+      // A .git directory makes dir the repo root, so the config lookup never leaves the temp dir.
+      mkdirSync(path.join(dir, '.git'));
+      vi.stubEnv('REPOLENS_INDEX', '');
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    async function indexProject(deps: Deps): Promise<void> {
+      write(
+        'src/ui/a.ts',
+        "import { x } from '../db/x.js';\nexport function a() { return x(); }\n",
+      );
+      write('src/ui/a.test.ts', "import { x } from '../db/x.js';\nexport const t = x;\n");
+      write('src/db/x.ts', 'export function x() { return 1; }\n');
+      await runWith(deps, 'index', dir);
+      out = '';
+    }
+
+    it('prints the violations and exits with 1', async () => {
+      const { deps } = memory();
+      write('repolens.json', JSON.stringify(RULES));
+      await indexProject(deps);
+      await runWith(deps, 'boundaries');
+      expect(out).toContain('Boundary violations (1 violation across 1 rule):');
+      expect(out).toContain('boundaries[0] (UI stays off the db): 1 violation');
+      expect(out).toContain('  src/ui/a.ts:1 imports src/db/x.ts ("../db/x.js")');
+      expect(out).not.toContain('a.test.ts');
+      expect(out.endsWith('\n')).toBe(true);
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('--include-tests, --path and --json shape the result', async () => {
+      const { deps } = memory();
+      write('repolens.json', JSON.stringify(RULES));
+      await indexProject(deps);
+      await runWith(deps, 'boundaries', '--json', '--include-tests');
+      const all = JSON.parse(out) as { total: number; testsChecked: boolean };
+      expect(all).toMatchObject({ total: 2, testsChecked: true });
+      out = '';
+      await runWith(deps, 'boundaries', '--json', '--include-tests', '--path', 'src/other');
+      expect(JSON.parse(out)).toMatchObject({ total: 0, filtered: true });
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('exits with 0 when nothing is violated', async () => {
+      const { deps } = memory();
+      write(
+        'repolens.json',
+        JSON.stringify({ boundaries: [{ from: 'src/db', disallow: ['src/ui'] }] }),
+      );
+      await indexProject(deps);
+      await runWith(deps, 'boundaries');
+      expect(out).toContain('No boundary violations: 1 rule checked against 1 file.');
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it.each([
+      ['no repolens.json', undefined],
+      ['no boundaries key', {}],
+      ['an empty boundaries list', { boundaries: [] }],
+    ])('explains how to add rules and exits with 2 with %s', async (_name, config) => {
+      const { deps } = memory();
+      if (config !== undefined) write('repolens.json', JSON.stringify(config));
+      await runWith(deps, 'boundaries');
+      expect(err).toContain('error: No boundary rules are configured.');
+      expect(err).toContain('"boundaries"');
+      expect(out).toBe('');
+      expect(process.exitCode).toBe(2);
+      expect(requestedIndexes).toEqual([]);
+    });
+
+    it('passes --index to createRuntime', async () => {
+      const { deps } = memory();
+      write('repolens.json', JSON.stringify(RULES));
+      await runWith(deps, 'boundaries', '--index', 'team-a');
+      expect(requestedIndexes).toEqual(['team-a']);
+    });
+
+    it('reports a store failure as an error', async () => {
+      const { deps } = memory();
+      write('repolens.json', JSON.stringify(RULES));
+      const failing = {
+        ...deps,
+        createRuntime: () => {
+          throw new Error('qdrant down');
+        },
+      };
+      await runWith(failing, 'boundaries');
+      expect(err).toBe('error: qdrant down\n');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('serve gives the served runtime the rules from repolens.json', async () => {
+      const { deps } = memory();
+      write('repolens.json', JSON.stringify(RULES));
+      const seen: Runtime[] = [];
+      const capture = { ...deps, serve: async (runtime: Runtime) => void seen.push(runtime) };
+      await runWith(capture, 'serve');
+      expect(seen.pop()?.boundaries).toEqual([
+        { from: 'src/ui/', disallow: ['src/db/'], description: 'UI stays off the db' },
+      ]);
+      rmSync(path.join(dir, 'repolens.json'));
+      await runWith(capture, 'serve');
+      expect(seen.pop()?.boundaries).toBeUndefined();
+    });
+  });
+
   describe('named indexes', () => {
     it.each([
       ['index', (d: string) => ['index', d]],

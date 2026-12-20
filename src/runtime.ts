@@ -1,3 +1,4 @@
+import type { BoundaryRule } from './config.js';
 import { createEmbeddingProvider, type EmbeddingProvider } from './embeddings/index.js';
 import { QdrantGraphStore } from './graph/store.js';
 import type { GraphStore } from './graph/types.js';
@@ -15,6 +16,8 @@ export interface Runtime {
   watch?: WatchState;
   /** Checkout the index was built from, for tools that read git history; set by `serve --root` or `serve --watch`. */
   root?: string;
+  /** Import boundary rules from repolens.json; set by `serve`, read by boundary_violations. */
+  boundaries?: BoundaryRule[];
 }
 
 /**
