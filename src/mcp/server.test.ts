@@ -37,12 +37,13 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the twenty-six tools with schemas', async () => {
+  it('identifies itself and advertises the twenty-seven tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'affected_tests',
       'call_graph',
+      'call_path',
       'change_hotspots',
       'change_impact',
       'changed_symbols',
@@ -251,6 +252,27 @@ describe('repolens MCP server', () => {
     const result = await call('symbol_context', { name: 'checksLogin', path: 'src/db.ts' });
     expect(result.isError).toBe(true);
     expect(result.text).toContain('is not indexed in src/db.ts');
+  });
+
+  it('call_path returns the shortest call chains and reports bad input', async () => {
+    const found = await call('call_path', { from: 'logout', to: 'openDatabase', limit: 2 });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('1 path to openDatabase, 2 calls each:');
+    expect(found.text).toContain('AuthService.logout → login (src/auth.ts:6) → openDatabase');
+    const none = await call('call_path', { from: 'seed_database', to: 'login', maxDepth: 2 });
+    expect(none.isError).toBe(false);
+    expect(none.text).toContain('No call path from seed_database to login within 2 calls');
+    const missing = await call('call_path', { from: 'logout', to: 'nothing' });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain('Symbol "nothing" is not indexed');
+    expect((await call('call_path', { from: 'nothing', to: 'login' })).isError).toBe(true);
+    expect((await call('call_path', { from: '', to: 'login' })).isError).toBe(true);
+    expect((await call('call_path', { from: 'login', to: 'logout', maxDepth: 9 })).isError).toBe(
+      true,
+    );
+    expect((await call('call_path', { from: 'login', to: 'logout', limit: 11 })).isError).toBe(
+      true,
+    );
   });
 
   it('affected_tests lists tests with reasons and reports bad input as errors', async () => {

@@ -29,6 +29,7 @@ import {
   getSymbolContext,
   SymbolNotFoundError,
 } from '../context.js';
+import { formatCallPaths, getCallPaths } from '../callpath.js';
 import { formatCoChangePairs, getCoChangePairs } from '../cochange.js';
 import { formatChangedSymbols, getChangedSymbols, workingTreeReader } from '../changes.js';
 import { formatReviewSummary, getReviewSummary } from '../review.js';
@@ -394,6 +395,37 @@ export async function symbolContext(
       ...(input.limit === undefined ? {} : { limit: input.limit }),
     });
     return formatSymbolContext(context);
+  } catch (error) {
+    if (
+      error instanceof SymbolNotFoundError ||
+      error instanceof AmbiguousSymbolError ||
+      error instanceof RangeError
+    ) {
+      throw new ToolError(error.message);
+    }
+    throw error;
+  }
+}
+
+export interface CallPathToolInput {
+  from: string;
+  to: string;
+  path?: string | undefined;
+  maxDepth?: number | undefined;
+  limit?: number | undefined;
+}
+
+/** The shortest chains of calls from one symbol to another. */
+export async function callPath(runtime: Runtime, input: CallPathToolInput): Promise<string> {
+  try {
+    const result = await getCallPaths(runtime.store, runtime.graph, {
+      from: input.from,
+      to: input.to,
+      ...(input.path === undefined ? {} : { path: input.path }),
+      ...(input.maxDepth === undefined ? {} : { maxDepth: input.maxDepth }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    });
+    return formatCallPaths(result);
   } catch (error) {
     if (
       error instanceof SymbolNotFoundError ||
