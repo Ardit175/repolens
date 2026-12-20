@@ -96,23 +96,23 @@ export class SymbolNotFoundError extends Error {}
 /** Raised when the name is defined in several files and no path was given. */
 export class AmbiguousSymbolError extends Error {}
 
-function checkRange(name: string, value: number, max: number): void {
+export function checkRange(name: string, value: number, max: number): void {
   if (!Number.isInteger(value) || value < 1 || value > max) {
     throw new RangeError(`${name} must be an integer from 1 to ${max}`);
   }
 }
 
-function qualify(chunk: { name: string; parent?: string | undefined }): string {
+export function qualify(chunk: { name: string; parent?: string | undefined }): string {
   return chunk.parent !== undefined ? `${chunk.parent}.${chunk.name}` : chunk.name;
 }
 
-function splitName(name: string): { name: string; parent?: string } {
+export function splitName(name: string): { name: string; parent?: string } {
   const dot = name.lastIndexOf('.');
   if (dot <= 0 || dot === name.length - 1) return { name };
   return { name: name.slice(dot + 1), parent: name.slice(0, dot) };
 }
 
-async function resolveDefinition(
+export async function resolveDefinition(
   store: VectorStore,
   query: { name: string; parent?: string },
   filePath: string | undefined,
