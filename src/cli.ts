@@ -98,7 +98,7 @@ import {
   validateIndexName,
   type IndexInfo,
 } from './indexes.js';
-import { loadProjectConfig, defaultIndexName } from './config.js';
+import { loadProjectConfig, defaultIndexName, type ProjectConfig } from './config.js';
 import { formatInitResult, initProject } from './init.js';
 import { createRuntime, type Runtime } from './runtime.js';
 import { formatIndexStatus, getIndexStatus, type WatchState } from './status.js';
@@ -110,6 +110,11 @@ import {
   OUTLINE_KINDS,
   type SymbolOutlineInput,
 } from './outline.js';
+import {
+  formatBoundaryViolations,
+  getBoundaryViolations,
+  NO_BOUNDARY_RULES_MESSAGE,
+} from './boundaries.js';
 import { formatHubFiles, getHubFiles, MAX_HUB_LIMIT } from './hubs.js';
 import { formatChangeHotspots, getChangeHotspots, MAX_HOTSPOT_LIMIT } from './hotspots.js';
 import { findDuplicateCode, formatDuplicateCode, MAX_DUPLICATE_GROUPS } from './duplicates.js';
@@ -476,9 +481,10 @@ function declaresOption(command: Command, long: string): boolean {
  * Fills --index and --max-file-size from repolens.json when the user did not give them.
  * Precedence for the index: flag, REPOLENS_INDEX (when non-empty), repolens.json, "repolens".
  * Precedence for the size: flag, repolens.json, built-in default.
+ * Returns the loaded config (undefined without a repolens.json) for commands that read other keys.
  */
-function applyProjectConfig(command: Command, deps: Deps, io: Io): void {
-  if (COMMANDS_WITHOUT_CONFIG.includes(command.name())) return;
+function applyProjectConfig(command: Command, deps: Deps, io: Io): ProjectConfig | undefined {
+  if (COMMANDS_WITHOUT_CONFIG.includes(command.name())) return undefined;
   let loaded;
   try {
     loaded = loadProjectConfig(configStartDir(command, deps));
@@ -487,7 +493,7 @@ function applyProjectConfig(command: Command, deps: Deps, io: Io): void {
     // The message is printed; main() treats a CommanderError as "already reported".
     throw new CommanderError(1, 'repolens.invalidConfig', String(error));
   }
-  if (loaded === undefined) return;
+  if (loaded === undefined) return undefined;
   const { index, maxFileSize } = loaded.config;
   const given = (name: string): boolean => {
     const source = command.getOptionValueSource(name);
@@ -508,6 +514,7 @@ function applyProjectConfig(command: Command, deps: Deps, io: Io): void {
   ) {
     command.setOptionValueWithSource('maxFileSize', maxFileSize, 'config');
   }
+  return loaded.config;
 }
 
 export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Command {
@@ -525,8 +532,10 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       throw error;
     });
 
+  /** The repolens.json that applied to the running command, for keys such as `boundaries`. */
+  let projectConfig: ProjectConfig | undefined;
   program.hook('preAction', (_program, actionCommand) => {
-    applyProjectConfig(actionCommand, deps, io);
+    projectConfig = applyProjectConfig(actionCommand, deps, io);
   });
 
   withIndexOption(
@@ -652,6 +661,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         assertDirectory(root);
         runtime.root = root;
       }
+      if (projectConfig?.boundaries !== undefined) runtime.boundaries = projectConfig.boundaries;
       if (options.watch !== undefined) {
         assertDirectory(options.watch);
         // stdout carries the MCP protocol, so all watch output goes to stderr.
@@ -1182,6 +1192,41 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
           ...(options.limit === undefined ? {} : { limit: options.limit }),
         });
         io.out((options.json ? JSON.stringify(result, null, 2) : formatHubFiles(result)) + '\n');
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('boundaries')
+      .description(
+        'Check the import links against the "boundaries" rules in repolens.json (exit code 1 on violations)',
+      )
+      .option('--path <prefix>', 'only check files under this directory prefix, e.g. src/')
+      .option('--include-tests', 'check imports from test files too')
+      .option('--json', 'print the result as JSON'),
+  ).action(
+    async (options: { path?: string; includeTests?: boolean; json?: boolean; index?: string }) => {
+      try {
+        const rules = projectConfig?.boundaries;
+        if (rules === undefined || rules.length === 0) {
+          io.err(`error: ${NO_BOUNDARY_RULES_MESSAGE}\n`);
+          process.exitCode = 2;
+          return;
+        }
+        const { store, graph } = deps.createRuntime(options.index);
+        const result = await getBoundaryViolations(store, graph, {
+          rules,
+          ...(options.path === undefined ? {} : { pathPrefix: options.path }),
+          ...(options.includeTests === true ? { includeTests: true } : {}),
+        });
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatBoundaryViolations(result)) +
+            '\n',
+        );
+        if (result.total > 0) process.exitCode = 1;
       } catch (error) {
         fail(io, error);
       }

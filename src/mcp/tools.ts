@@ -36,6 +36,11 @@ import { formatReviewSummary, getReviewSummary } from '../review.js';
 import { formatUntestedChanges, getUntestedChanges } from '../untested.js';
 import { formatFileExperts, getFileExperts } from '../experts.js';
 import { formatChangeHotspots, getChangeHotspots } from '../hotspots.js';
+import {
+  formatBoundaryViolations,
+  getBoundaryViolations,
+  NO_BOUNDARY_RULES_MESSAGE,
+} from '../boundaries.js';
 import { formatHubFiles, getHubFiles } from '../hubs.js';
 import { findDuplicateCode, formatDuplicateCode } from '../duplicates.js';
 import { findSimilarCode, formatSimilarCode } from '../similar.js';
@@ -555,6 +560,26 @@ export async function hubFiles(runtime: Runtime, input: HubFilesToolInput): Prom
     ...(input.limit === undefined ? {} : { limit: input.limit }),
   });
   return formatHubFiles(result);
+}
+
+export interface BoundaryViolationsToolInput {
+  path?: string | undefined;
+  include_tests?: boolean | undefined;
+}
+
+/** Imports that break the boundary rules declared in repolens.json. */
+export async function boundaryViolations(
+  runtime: Runtime,
+  input: BoundaryViolationsToolInput,
+): Promise<string> {
+  const rules = runtime.boundaries;
+  if (rules === undefined || rules.length === 0) throw new ToolError(NO_BOUNDARY_RULES_MESSAGE);
+  const result = await getBoundaryViolations(runtime.store, runtime.graph, {
+    rules,
+    ...(input.path === undefined ? {} : { pathPrefix: input.path }),
+    ...(input.include_tests === undefined ? {} : { includeTests: input.include_tests }),
+  });
+  return formatBoundaryViolations(result);
 }
 
 export interface ChangeHotspotsToolInput {

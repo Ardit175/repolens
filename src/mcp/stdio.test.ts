@@ -19,7 +19,7 @@ describe('repolens serve over stdio', () => {
     try {
       await client.connect(transport);
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(27);
+      expect(tools).toHaveLength(28);
       const result = await client.callTool({ name: 'list_files', arguments: {} });
       expect(result.isError).toBe(true);
       const { prompts } = await client.listPrompts();

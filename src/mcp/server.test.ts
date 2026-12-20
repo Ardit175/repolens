@@ -37,11 +37,12 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the twenty-seven tools with schemas', async () => {
+  it('identifies itself and advertises the twenty-eight tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'affected_tests',
+      'boundary_violations',
       'call_graph',
       'call_path',
       'change_hotspots',
@@ -398,6 +399,30 @@ describe('repolens MCP server', () => {
     expect((await call('hub_files', { path: '' })).isError).toBe(true);
     expect((await call('hub_files', { language: '' })).isError).toBe(true);
     expect((await call('hub_files', { include_tests: 'yes' })).isError).toBe(true);
+  });
+
+  it('boundary_violations reports the rules from repolens.json and explains when there are none', async () => {
+    const none = await call('boundary_violations', {});
+    expect(none.isError).toBe(true);
+    expect(none.text).toContain('No boundary rules are configured');
+    await client.close();
+    const runtime = await seededRuntime({ withTests: true });
+    runtime.boundaries = [{ from: 'src/', disallow: ['src/'], description: 'flat src' }];
+    const server = createServer(runtime, '1.2.3');
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    client = new Client({ name: 'test', version: '0' });
+    await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+    const found = await call('boundary_violations', {});
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('boundaries[0] (flat src): 1 violation');
+    expect(found.text).toContain('  src/auth.ts:1 imports src/db.ts ("./db.js")');
+    expect(found.text).not.toContain('auth.test.ts');
+    const withTests = await call('boundary_violations', { include_tests: true });
+    expect(withTests.text).toContain('  src/auth.test.ts:1 imports src/auth.ts ("./auth.js")');
+    const scoped = await call('boundary_violations', { path: 'scripts/' });
+    expect(scoped.text).toContain('No boundary violations');
+    expect((await call('boundary_violations', { path: '' })).isError).toBe(true);
+    expect((await call('boundary_violations', { include_tests: 'yes' })).isError).toBe(true);
   });
 
   it('change_hotspots needs the repository checkout and validates its input', async () => {
