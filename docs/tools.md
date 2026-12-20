@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers twenty-six read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers twenty-seven read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
 
 | Tool                | Arguments                                                                                                                                                                                                                | Returns                                                                                                                                                   |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -24,6 +24,7 @@
 | `review_summary`    | optional `ref`, `path` (file or directory), `language`, `includeTests`, `depth` (1-5, default 3), `limit` (1-50, default 10); needs `serve --root` or `--watch`                                                          | One review page for a pending change: changed symbols that other files call, changed files ranked by importers, and the test files to run                 |
 | `untested_changes`  | optional `ref`, `path` (file or directory), `language`, `depth` (1-5, default 3), `limit` (1-50, default 20); needs `serve --root` or `--watch`                                                                          | Functions and methods changed in a pending change that no test calls, and those tests call only by name                                                   |
 | `symbol_context`    | `name` (or `Class.method`); optional `path`, `depth` (1-5, default 3), `limit` (1-50, default 20)                                                                                                                        | One symbol's code with what it calls, who calls it and which tests call it, in one call                                                                   |
+| `call_path`         | `from` (or `Class.method`), `to`; optional `path`, `maxDepth` (1-8, default 5), `limit` (1-10, default 3)                                                                                                                | The shortest chains of calls from one symbol to another, with the call site of every step, in one call                                                    |
 | `file_brief`        | `path`; optional `depth` (1-5, default 3), `limit` (1-50, default 20)                                                                                                                                                    | One file's symbols with how many files use each, its imports, its importers and the tests to run, in one call                                             |
 | `task_context`      | `query`; optional `path`, `language`, `mode` (`hybrid` or `semantic`), `files` (1-20, default 5), `depth` (1-5, default 3), `include_tests`                                                                              | The best matching files with the symbols that matched in each, how those files import each other and the tests to run, in one call                        |
 | `similar_code`      | `path`; optional `symbol`, `scope`, `language`, `include_same_file`, `limit` (1-50, default 10), `min_score` (0-1, default 0.8)                                                                                          | Code elsewhere in the index that is close in meaning to a file or one of its symbols, with scores                                                         |
@@ -323,6 +324,30 @@ Rules:
 - Calls are matched by name, so a `name-only` link may point at a different symbol with the same name. The text says when a section was cut to `limit`.
 
 The same output is available from the terminal with `repolens context <name> [--path <file>] [--depth <n>] [--limit <n>] [--json] [--index <name>]`.
+
+## call_path
+
+Shows how one symbol ends up calling another: "how does `handleRequest` reach `writeAudit`?". It searches the call edges breadth first from `from`, stops at the shallowest depth that reaches `to`, and returns up to `limit` distinct shortest paths. It replaces walking `call_graph` level by level.
+
+Arguments are `from` (a plain name, or `Class.method`), `to` (a name or `Class.method`; it must be defined in the index or called somewhere), `path` (only the `from` definition in that file), `maxDepth` (calls to follow, 1 to 8, default 5) and `limit` (paths to list, 1 to 10, default 3). An out-of-range value returns an error result.
+
+Output, one line per path with the file and line of each call:
+
+```
+src/a.ts:1-9  handleRequest (function, typescript)
+2 paths to writeAudit, 2 calls each:
+  handleRequest → validate (src/a.ts:3) → writeAudit (src/a.ts:12)
+  handleRequest → save (src/a.ts:4) → writeAudit (src/store.ts:30)
+```
+
+Rules:
+
+- A `from` that is not indexed returns an error. A `from` defined in more than one file returns an error that lists up to 10 places and asks for `path`. A `to` that is neither defined nor called returns an error, and so does a `to` with the same name as `from`.
+- Finding no path within `maxDepth` is a normal result ("No call path from X to Y within N calls"), not an error.
+- Every hop has the caller (with its class when it has one), the callee, the call site, and whether the callee is defined in the index. The first call site of a pair is the one shown. Callees without an indexed definition (library calls, for example) are listed under the paths.
+- Calls are matched by name only. Symbols that share a name are one node, so a path may pass through a different symbol than the one meant. The search follows at most 5000 names; the text says when it stopped early and the paths may not be the shortest.
+
+The same output is available from the terminal with `repolens callpath <from> <to> [--path <file>] [--max-depth <n>] [--limit <n>] [--json] [--index <name>]`. It exits 0 when no path is found.
 
 ## file_brief
 
