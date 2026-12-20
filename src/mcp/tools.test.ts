@@ -9,6 +9,7 @@ import { InMemoryGraphStore } from '../graph/store.js';
 import type { GraphEdge } from '../graph/types.js';
 import {
   affectedTests,
+  boundaryViolations,
   callGraph,
   changeHotspots,
   changeImpact,
@@ -478,6 +479,30 @@ describe('hubFiles', () => {
   it('answers normally when nothing matches the filters', async () => {
     const text = await hubFiles(await seededRuntime(), { path: 'nowhere/', language: 'rust' });
     expect(text).toContain('No indexed file that matches the filters is imported');
+  });
+});
+
+describe('boundaryViolations', () => {
+  const rule = { from: 'src/', disallow: ['src/'], description: 'flat src' };
+
+  it('raises a ToolError that explains how to add rules when there are none', async () => {
+    const runtime = await seededRuntime();
+    await expect(boundaryViolations(runtime, {})).rejects.toThrow(ToolError);
+    await expect(boundaryViolations(runtime, {})).rejects.toThrow('"boundaries" array');
+    runtime.boundaries = [];
+    await expect(boundaryViolations(runtime, {})).rejects.toThrow('No boundary rules');
+  });
+
+  it('lists the violating imports and passes the filters on', async () => {
+    const runtime = await seededRuntime({ withTests: true });
+    runtime.boundaries = [rule];
+    const text = await boundaryViolations(runtime, {});
+    expect(text).toContain('src/auth.ts:1 imports src/db.ts ("./db.js")');
+    expect(text).not.toContain('auth.test.ts');
+    const all = await boundaryViolations(runtime, { include_tests: true });
+    expect(all).toContain('src/auth.test.ts:1 imports src/auth.ts');
+    const none = await boundaryViolations(runtime, { path: 'scripts/' });
+    expect(none).toContain('No boundary violations');
   });
 });
 

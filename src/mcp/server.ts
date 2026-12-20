@@ -49,6 +49,7 @@ import {
   symbolOutline,
   taskContext,
   ToolError,
+  boundaryViolations,
   unimportedFiles,
   unusedSymbols,
 } from './tools.js';
@@ -328,6 +329,27 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => hubFiles(runtime, input)),
+  );
+
+  server.registerTool(
+    'boundary_violations',
+    {
+      description:
+        'Checks the import links against the architecture rules declared under "boundaries" in repolens.json (for example "src/ui must not import src/db") and lists every import that breaks one, with the importing file and line, the imported file and the rule, at most 500. Use it before or after a change to make sure it respects the layering. Test files are not checked as importers unless include_tests is set. Import resolution is by path, so imports through packages, C# namespaces or Swift modules are not seen. Returns an error with instructions when the server has no rules.',
+      inputSchema: {
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('Only check importing files under this directory, e.g. "src/"'),
+        include_tests: z
+          .boolean()
+          .optional()
+          .describe('Also check imports made by test files, default false'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => boundaryViolations(runtime, input)),
   );
 
   server.registerTool(
