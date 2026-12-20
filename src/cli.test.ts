@@ -759,6 +759,56 @@ describe('repolens index, search and doctor with a store', () => {
     expect(err).toContain('must be at most 50');
   });
 
+  it('callpath prints the shortest call paths and exits 0 when there is none', async () => {
+    const { deps } = memory();
+    write('src/a.ts', 'export function a() { return b(); }\nexport function b() { return c(); }\n');
+    write('src/c.ts', 'export function c() { return 1; }\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'callpath', 'a', 'c', '--max-depth', '3', '--limit', '2');
+    expect(out).toContain('a → b (src/a.ts:1) → c (src/a.ts:2)');
+    expect(process.exitCode).toBeUndefined();
+    out = '';
+    await runWith(deps, 'callpath', 'c', 'a');
+    expect(out).toContain('No call path from c to a within 5 calls');
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it('callpath --json and --path print the paths as JSON', async () => {
+    const { deps } = memory();
+    write('src/a.ts', 'export function a() { return b(); }\nexport function b() { return 1; }\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'callpath', 'a', 'b', '--path', 'src/a.ts', '--json');
+    const result = JSON.parse(out) as {
+      found: boolean;
+      depth: number;
+      paths: { caller: string; callee: string }[][];
+    };
+    expect(result).toMatchObject({ found: true, depth: 1 });
+    expect(result.paths[0]).toMatchObject([{ caller: 'a', callee: 'b' }]);
+  });
+
+  it('callpath reports an unknown symbol with exit code 1', async () => {
+    const { deps } = memory();
+    write('src/a.ts', 'export function a() { return 1; }\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'callpath', 'a', 'nothing');
+    expect(err).toContain('error: Symbol "nothing" is not indexed');
+    expect(out).toBe('');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('callpath rejects a bad --max-depth and a bad --limit', async () => {
+    await run('callpath', 'a', 'b', '--max-depth', '9');
+    expect(err).toContain('must be at most 8');
+    expect(process.exitCode).toBe(1);
+    err = '';
+    await run('callpath', 'a', 'b', '--limit', '11');
+    expect(err).toContain('must be at most 10');
+  });
+
   it('brief prints the symbols, imports, importers and tests of a file', async () => {
     const { deps } = memory();
     write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");

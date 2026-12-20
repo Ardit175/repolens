@@ -22,6 +22,14 @@ import {
 import { DEFAULT_TASK_FILES, formatTaskContext, getTaskContext, MAX_TASK_FILES } from './task.js';
 import { DEFAULT_BRIEF_LIMIT, formatFileBrief, getFileBrief, MAX_BRIEF_LIMIT } from './brief.js';
 import {
+  DEFAULT_CALL_PATH_DEPTH,
+  DEFAULT_CALL_PATH_LIMIT,
+  formatCallPaths,
+  getCallPaths,
+  MAX_CALL_PATH_DEPTH,
+  MAX_CALL_PATH_LIMIT,
+} from './callpath.js';
+import {
   DEFAULT_CONTEXT_LIMIT,
   formatSymbolContext,
   getSymbolContext,
@@ -211,6 +219,8 @@ const parseExpertsLimit = parseLimitUpTo(MAX_EXPERTS_LIMIT);
 const parseReviewLimit = parseLimitUpTo(MAX_REVIEW_LIMIT);
 const parseUntestedLimit = parseLimitUpTo(MAX_UNTESTED_LIMIT);
 const parseContextLimit = parseLimitUpTo(MAX_CONTEXT_LIMIT);
+const parseCallPathDepth = parseLimitUpTo(MAX_CALL_PATH_DEPTH);
+const parseCallPathLimit = parseLimitUpTo(MAX_CALL_PATH_LIMIT);
 const parseBriefLimit = parseLimitUpTo(MAX_BRIEF_LIMIT);
 const parseTaskFiles = parseLimitUpTo(MAX_TASK_FILES);
 
@@ -863,6 +873,54 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatSymbolContext(result)) + '\n',
         );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('callpath')
+      .description('Show how one symbol reaches another through calls')
+      .argument('<from>', 'start symbol name, or Class.method to pick a method')
+      .argument('<to>', 'symbol name to reach, or Class.method')
+      .option('--path <file>', 'only the start definition in this file')
+      .option(
+        '--max-depth <n>',
+        `calls to follow, 1 to ${MAX_CALL_PATH_DEPTH}`,
+        parseCallPathDepth,
+        DEFAULT_CALL_PATH_DEPTH,
+      )
+      .option(
+        '--limit <n>',
+        `how many shortest paths to list, 1 to ${MAX_CALL_PATH_LIMIT}`,
+        parseCallPathLimit,
+        DEFAULT_CALL_PATH_LIMIT,
+      )
+      .option('--json', 'print the paths as JSON'),
+  ).action(
+    async (
+      from: string,
+      to: string,
+      options: {
+        path?: string;
+        maxDepth: number;
+        limit: number;
+        json?: boolean;
+        index?: string;
+      },
+    ) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const result = await getCallPaths(store, graph, {
+          from,
+          to,
+          ...(options.path === undefined ? {} : { path: options.path }),
+          maxDepth: options.maxDepth,
+          limit: options.limit,
+        });
+        io.out((options.json ? JSON.stringify(result, null, 2) : formatCallPaths(result)) + '\n');
       } catch (error) {
         fail(io, error);
       }
