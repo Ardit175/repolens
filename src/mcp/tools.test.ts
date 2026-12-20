@@ -11,6 +11,7 @@ import {
   affectedTests,
   boundaryViolations,
   callGraph,
+  callPath,
   changeHotspots,
   changeImpact,
   changedSymbols,
@@ -98,6 +99,33 @@ describe('getSymbol', () => {
   it('explains an unknown symbol and rejects a blank one', async () => {
     await expect(getSymbol(runtime, { name: 'missing' })).rejects.toThrow('search_code');
     await expect(getSymbol(runtime, { name: ' ' })).rejects.toThrow('must not be empty');
+  });
+});
+
+describe('callPath', () => {
+  it('shows the calls that lead from one symbol to another', async () => {
+    const text = await callPath(runtime, { from: 'AuthService.logout', to: 'openDatabase' });
+    expect(text).toContain('1 path to openDatabase, 2 calls each:');
+    expect(text).toContain(
+      'AuthService.logout → login (src/auth.ts:6) → openDatabase (src/auth.ts:3)',
+    );
+  });
+
+  it('says so when there is no path and passes the options on', async () => {
+    const text = await callPath(runtime, {
+      from: 'logout',
+      to: 'openDatabase',
+      path: 'src/auth.ts',
+      maxDepth: 1,
+      limit: 1,
+    });
+    expect(text).toContain('No call path from AuthService.logout to openDatabase within 1 call');
+  });
+
+  it('turns unknown symbols and bad values into tool errors', async () => {
+    await expect(callPath(runtime, { from: 'missing', to: 'login' })).rejects.toThrow(ToolError);
+    await expect(callPath(runtime, { from: 'login', to: 'missing' })).rejects.toThrow(ToolError);
+    await expect(callPath(runtime, { from: 'login', to: 'login' })).rejects.toThrow(ToolError);
   });
 });
 

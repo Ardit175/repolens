@@ -4,6 +4,12 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { MAX_CHANGED_FILES, MAX_TESTS_DEPTH } from '../affected-tests.js';
 import { DEFAULT_BRIEF_LIMIT, MAX_BRIEF_LIMIT } from '../brief.js';
+import {
+  DEFAULT_CALL_PATH_DEPTH,
+  DEFAULT_CALL_PATH_LIMIT,
+  MAX_CALL_PATH_DEPTH,
+  MAX_CALL_PATH_LIMIT,
+} from '../callpath.js';
 import { DEFAULT_CONTEXT_LIMIT, MAX_CONTEXT_LIMIT } from '../context.js';
 import { MAX_DEPS_DEPTH } from '../deps.js';
 import { DEFAULT_MIN_COUPLING, DEFAULT_MIN_TOGETHER, MAX_COCHANGE_LIMIT } from '../cochange.js';
@@ -25,6 +31,7 @@ import {
   changeHotspots,
   changedSymbols,
   coChangePairs,
+  callPath,
   changeImpact,
   fileContext,
   fileDependencies,
@@ -737,6 +744,51 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => taskContext(runtime, input)),
+  );
+
+  server.registerTool(
+    'call_path',
+    {
+      description:
+        'Shows how one symbol ends up calling another: the shortest chains of calls from "from" to "to", with the call site (file and line) of every step and where each callee is defined. Use it to answer "how does handleRequest reach writeAudit?" in one call instead of chaining call_graph. Pass "Class.method" or a path when "from" is defined in several places. Finding no path is a normal result, not an error. Calls are matched by name only, so a path may pass through a different symbol that shares a name.',
+      inputSchema: {
+        from: z
+          .string()
+          .min(1)
+          .describe('Start symbol, e.g. "handleRequest", or "Server.handle" to pick a method'),
+        to: z
+          .string()
+          .min(1)
+          .describe('Symbol to reach, e.g. "writeAudit"; it may be defined or only called'),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            'Only the start definition in this file, e.g. "src/server.ts"; needed when "from" is defined in several files',
+          ),
+        maxDepth: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_CALL_PATH_DEPTH)
+          .optional()
+          .describe(
+            `Calls to follow, 1-${MAX_CALL_PATH_DEPTH}, default ${DEFAULT_CALL_PATH_DEPTH}`,
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_CALL_PATH_LIMIT)
+          .optional()
+          .describe(
+            `How many shortest paths to list, 1-${MAX_CALL_PATH_LIMIT}, default ${DEFAULT_CALL_PATH_LIMIT}`,
+          ),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => callPath(runtime, input)),
   );
 
   server.registerTool(
