@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.25.0](https://github.com/Ardit175/repolens/compare/repolens-v0.24.0...repolens-v0.25.0) (2026-12-20)
+
+
+### Features
+
+* add the boundaries CLI command ([0851f45](https://github.com/Ardit175/repolens/commit/0851f4526bf46f21a18e757bdf7654bdbb3de3e1))
+* add the boundary_violations MCP tool ([faccddf](https://github.com/Ardit175/repolens/commit/faccddf980cb80cf1b6b39756166ae7f532fdf89))
+* add the call_path MCP tool ([3a2e958](https://github.com/Ardit175/repolens/commit/3a2e95825276b745d17d4c6a8e18913c135d2b65))
+* add the repolens callpath command ([1d5b352](https://github.com/Ardit175/repolens/commit/1d5b3525d7955a5e652466f80619cc6567fdc449))
+* check import links against boundary rules ([3358522](https://github.com/Ardit175/repolens/commit/3358522d37235c66eca14bfd3465837b945a7db0))
+* check imports against boundary rules in repolens.json ([0c7d859](https://github.com/Ardit175/repolens/commit/0c7d859adb0a9c535004b698187475f075030cff))
+* find call paths between two symbols ([fa9178b](https://github.com/Ardit175/repolens/commit/fa9178b200ffb0d2234ef3e6bdbe4a25ce737653))
+* find the shortest call paths between two symbols ([996bd21](https://github.com/Ardit175/repolens/commit/996bd21d233a05062e38686e03cc4a6446b5be8c))
+* read import boundary rules from repolens.json ([34e7e66](https://github.com/Ardit175/repolens/commit/34e7e66c8e404204fb7f9cbd917a942a5d2c6c60))
+
 ## [0.24.0](https://github.com/Ardit175/repolens/compare/repolens-v0.23.0...repolens-v0.24.0) (2026-12-19)
 
 
