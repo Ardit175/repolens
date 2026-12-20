@@ -150,6 +150,115 @@ describe('readProjectConfig', () => {
   );
 });
 
+describe('readProjectConfig boundaries', () => {
+  function boundaries(value: unknown): string {
+    return write(root, JSON.stringify({ boundaries: value }));
+  }
+
+  it('reads rules and normalises the directories to whole-directory prefixes', () => {
+    const file = boundaries([
+      {
+        from: './src/ui',
+        disallow: ['src\\db', 'src/internal/'],
+        allow: ['src/db/types'],
+        description: 'UI stays off the database',
+      },
+      { from: '.', disallow: ['vendor'] },
+    ]);
+    expect(readProjectConfig(file).boundaries).toEqual([
+      {
+        from: 'src/ui/',
+        disallow: ['src/db/', 'src/internal/'],
+        allow: ['src/db/types/'],
+        description: 'UI stays off the database',
+      },
+      { from: '', disallow: ['vendor/'] },
+    ]);
+  });
+
+  it('accepts an empty list and exactly 100 rules', () => {
+    expect(readProjectConfig(boundaries([])).boundaries).toEqual([]);
+    const rules = Array.from({ length: 100 }, () => ({ from: 'a', disallow: ['b'] }));
+    expect(readProjectConfig(boundaries(rules)).boundaries).toHaveLength(100);
+  });
+
+  it.each([
+    ['not an array', {}, '"boundaries" must be an array of at most 100 rules'],
+    [
+      'more than 100 rules',
+      Array.from({ length: 101 }, () => ({ from: 'a', disallow: ['b'] })),
+      '"boundaries" must be an array of at most 100 rules',
+    ],
+    ['a rule that is not an object', [1], '"boundaries[0]" must be an object'],
+    ['a rule that is an array', [[]], '"boundaries[0]" must be an object'],
+    ['a missing from', [{ disallow: ['a'] }], '"boundaries[0].from" is required'],
+    ['a non-string from', [{ from: 1, disallow: ['a'] }], '"boundaries[0].from" must be a string'],
+    [
+      'a missing disallow',
+      [{ from: 'a', disallow: ['b'] }, { from: 'a', disallow: ['b'] }, { from: 'a' }],
+      '"boundaries[2].disallow" must be a non-empty array of strings',
+    ],
+    [
+      'an empty disallow',
+      [{ from: 'a', disallow: [] }],
+      '"boundaries[0].disallow" must be a non-empty array of strings',
+    ],
+    [
+      'a non-string disallow entry',
+      [{ from: 'a', disallow: ['b', 2] }],
+      '"boundaries[0].disallow[1]" must be a string',
+    ],
+    [
+      'the root as a disallow entry',
+      [{ from: 'a', disallow: ['.'] }],
+      '"boundaries[0].disallow[0]" must name a directory, not the repo root',
+    ],
+    [
+      'an empty disallow entry',
+      [{ from: 'a', disallow: [''] }],
+      '"boundaries[0].disallow[0]" must name a directory, not the repo root',
+    ],
+    [
+      'an absolute path',
+      [{ from: '/etc', disallow: ['b'] }],
+      '"boundaries[0].from" must be relative to the repo root',
+    ],
+    [
+      'a drive path',
+      [{ from: 'a', disallow: ['C:/x'] }],
+      '"boundaries[0].disallow[0]" must be relative to the repo root',
+    ],
+    [
+      'a .. segment',
+      [{ from: 'a/../b', disallow: ['c'] }],
+      '"boundaries[0].from" must not contain ".." segments',
+    ],
+    [
+      'a non-array allow',
+      [{ from: 'a', disallow: ['b'], allow: 'b/c' }],
+      '"boundaries[0].allow" must be an array of strings',
+    ],
+    [
+      'a .. segment in allow',
+      [{ from: 'a', disallow: ['b'], allow: ['../c'] }],
+      '"boundaries[0].allow[0]" must not contain ".." segments',
+    ],
+    [
+      'a non-string description',
+      [{ from: 'a', disallow: ['b'], description: 3 }],
+      '"boundaries[0].description" must be a string',
+    ],
+    [
+      'an unknown key in a rule',
+      [{ from: 'a', disallow: ['b'], deny: ['c'] }],
+      'unknown key "boundaries[0].deny"',
+    ],
+  ])('rejects %s', (_name, value, message) => {
+    const file = boundaries(value);
+    expect(() => readProjectConfig(file)).toThrow(`${file}: ${message}`);
+  });
+});
+
 describe('loadProjectConfig', () => {
   it('returns the path and parsed config', () => {
     const file = write(root, '{"index": "demo"}');

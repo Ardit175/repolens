@@ -1,16 +1,31 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { toDirectoryPrefix } from './deps.js';
 import { DEFAULT_INDEX, validateIndexName } from './indexes.js';
 
 export const CONFIG_FILE = 'repolens.json';
 
 const MAX_NAME_LENGTH = 48;
+export const MAX_BOUNDARY_RULES = 100;
+
+/** One import boundary: files under `from` must not import files under any `disallow` directory. */
+export interface BoundaryRule {
+  /** Directory prefix of the importing files, normalised with a trailing `/` (`''` is the whole repo). */
+  from: string;
+  /** Directory prefixes (trailing `/`) that files under `from` may not import. */
+  disallow: string[];
+  /** Directory prefixes (trailing `/`) inside a disallowed directory that may be imported anyway. */
+  allow?: string[];
+  description?: string;
+}
 
 export interface ProjectConfig {
   /** Index name for this project; validated with validateIndexName from ./indexes.js. */
   index?: string;
   /** Default for --max-file-size, a positive safe integer (bytes). */
   maxFileSize?: number;
+  /** Import boundary rules checked by `repolens boundaries` and the boundary_violations tool. */
+  boundaries?: BoundaryRule[];
 }
 
 export interface LoadedConfig {
@@ -41,6 +56,66 @@ export function findProjectConfig(startDir: string): string | undefined {
     if (parent === dir) return undefined;
     dir = parent;
   }
+}
+
+const RULE_KEYS: readonly string[] = ['from', 'disallow', 'allow', 'description'];
+
+/** A directory prefix relative to the repo root: no absolute path and no `..` segment. */
+function boundaryPrefix(file: string, field: string, value: unknown, allowRoot: boolean): string {
+  if (typeof value !== 'string') {
+    throw new Error(`${file}: "${field}" must be a string`);
+  }
+  const prefix = toDirectoryPrefix(value);
+  if (prefix.startsWith('/') || /^[A-Za-z]:/.test(prefix)) {
+    throw new Error(`${file}: "${field}" must be relative to the repo root, got "${value}"`);
+  }
+  if (prefix.split('/').includes('..')) {
+    throw new Error(`${file}: "${field}" must not contain ".." segments, got "${value}"`);
+  }
+  if (prefix === '' && !allowRoot) {
+    throw new Error(`${file}: "${field}" must name a directory, not the repo root`);
+  }
+  return prefix;
+}
+
+function prefixList(file: string, field: string, value: unknown, required: boolean): string[] {
+  if (!Array.isArray(value) || (required && value.length === 0)) {
+    throw new Error(
+      `${file}: "${field}" must be ${required ? 'a non-empty' : 'an'} array of strings`,
+    );
+  }
+  return value.map((entry, i) => boundaryPrefix(file, `${field}[${i}]`, entry, false));
+}
+
+function readBoundaries(file: string, value: unknown): BoundaryRule[] {
+  if (!Array.isArray(value) || value.length > MAX_BOUNDARY_RULES) {
+    throw new Error(
+      `${file}: "boundaries" must be an array of at most ${MAX_BOUNDARY_RULES} rules`,
+    );
+  }
+  return value.map((raw: unknown, i) => {
+    const at = `boundaries[${i}]`;
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new Error(`${file}: "${at}" must be an object`);
+    }
+    const rule = raw as Record<string, unknown>;
+    for (const key of Object.keys(rule)) {
+      if (!RULE_KEYS.includes(key)) throw new Error(`${file}: unknown key "${at}.${key}"`);
+    }
+    if (rule.from === undefined) throw new Error(`${file}: "${at}.from" is required`);
+    const result: BoundaryRule = {
+      from: boundaryPrefix(file, `${at}.from`, rule.from, true),
+      disallow: prefixList(file, `${at}.disallow`, rule.disallow, true),
+    };
+    if (rule.allow !== undefined) result.allow = prefixList(file, `${at}.allow`, rule.allow, false);
+    if (rule.description !== undefined) {
+      if (typeof rule.description !== 'string') {
+        throw new Error(`${file}: "${at}.description" must be a string`);
+      }
+      result.description = rule.description;
+    }
+    return result;
+  });
 }
 
 /** Reads and validates a config file. Every error message starts with the file path. */
@@ -77,6 +152,9 @@ export function readProjectConfig(file: string): ProjectConfig {
           throw new Error(`${file}: "maxFileSize" must be a positive integer`);
         }
         config.maxFileSize = value;
+        break;
+      case 'boundaries':
+        config.boundaries = readBoundaries(file, value);
         break;
       default:
         throw new Error(`${file}: unknown key "${key}"`);
