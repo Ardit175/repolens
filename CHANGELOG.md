@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.26.0](https://github.com/Ardit175/repolens/compare/repolens-v0.25.0...repolens-v0.26.0) (2026-12-22)
+
+
+### Features
+
+* add repolens serve --http ([733d6b9](https://github.com/Ardit175/repolens/commit/733d6b93630bfb690375b283b2eb5e211d8e3a67))
+* look up call edges of several callers in one query ([70631b0](https://github.com/Ardit175/repolens/commit/70631b07eee29ed9576aa0410b427c67eb37f19b))
+* serve MCP over HTTP with repolens serve --http ([9915c98](https://github.com/Ardit175/repolens/commit/9915c98b940397b556d923ec53e749c61ed49442))
+* serve MCP over stateless HTTP with host, origin and token checks ([f2688d9](https://github.com/Ardit175/repolens/commit/f2688d992b826dc2afeaeb180b537523cf3907ba))
+
+
+### Bug Fixes
+
+* read each call path level with one store query ([94e21ea](https://github.com/Ardit175/repolens/commit/94e21eaccb6f0e4b79f95c4b8af293d1420c6177))
+* read each call path level with one store query ([2d77f30](https://github.com/Ardit175/repolens/commit/2d77f30b915fb18a4acce8d2881abd4187ddf0d7))
+
 ## [0.25.0](https://github.com/Ardit175/repolens/compare/repolens-v0.24.0...repolens-v0.25.0) (2026-12-20)
 
 
