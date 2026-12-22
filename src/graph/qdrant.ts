@@ -89,10 +89,12 @@ export class QdrantGraphStore implements GraphStore {
   }
 
   async findEdges(query: EdgeQuery): Promise<GraphEdge[]> {
+    if (Array.isArray(query.from) && query.from.length === 0) return [];
     const must: object[] = [];
     for (const key of ['kind', 'target', 'from', 'path'] as const) {
       const value = query[key];
-      if (value !== undefined) must.push({ key, match: { value } });
+      if (value === undefined) continue;
+      must.push({ key, match: typeof value === 'string' ? { value } : { any: value } });
     }
     const edges: GraphEdge[] = [];
     await this.scroll({ must, must_not: [NOT_MARKER] }, true, (payload) =>
