@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Chunk } from './chunker/types.js';
 import {
   formatCallPaths,
@@ -255,6 +255,18 @@ describe('getCallPaths', () => {
     ]) {
       await expect(getCallPaths(store, graph, { ...input, ...bad })).rejects.toThrow(RangeError);
     }
+  });
+
+  it('reads each level of the search with one store query', async () => {
+    const callees = Array.from({ length: 50 }, (_, i) => `callee${i}`);
+    const { store, graph } = await setup({ 'src/a.ts': [{ name: 'start' }, { name: 'goal' }] }, [
+      ...callees.map((name, i) => call('src/a.ts', 'start', name, i + 1)),
+      ...callees.map((name, i) => call('src/b.ts', name, 'goal', i + 1)),
+    ]);
+    const findEdges = vi.spyOn(graph, 'findEdges');
+    const result = await getCallPaths(store, graph, { from: 'start', to: 'goal' });
+    expect(result.depth).toBe(2);
+    expect(findEdges).toHaveBeenCalledTimes(2);
   });
 
   it('stops at the visited cap and says so', async () => {

@@ -153,6 +153,16 @@ describe('QdrantGraphStore', () => {
       expect(calls[1]!.body.offset).toBe('p2');
     });
 
+    it('matches any of several callers in one request, and none for an empty list', async () => {
+      const { store, calls } = setup([json({ result: { points: [] } })]);
+      await store.findEdges({ from: ['main', 'helper'] });
+      expect(calls[0]!.body.filter.must).toEqual([
+        { key: 'from', match: { any: ['main', 'helper'] } },
+      ]);
+      expect(await store.findEdges({ from: [] })).toEqual([]);
+      expect(calls).toHaveLength(1);
+    });
+
     it('honours the limit', async () => {
       const { store } = setup([
         json({

@@ -30,8 +30,8 @@ export interface EdgeQuery {
   kind?: EdgeKind;
   /** Exact match on `target`. */
   target?: string;
-  /** Exact match on `from`. */
-  from?: string;
+  /** Exact match on `from`, or on any of several names (an empty list matches nothing). */
+  from?: string | readonly string[];
   /** Exact POSIX path of the containing file. */
   path?: string;
   /** Maximum number of edges to return. Defaults to 1000. */

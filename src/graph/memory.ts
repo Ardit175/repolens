@@ -24,12 +24,16 @@ export class InMemoryGraphStore implements GraphStore {
   }
 
   async findEdges(query: EdgeQuery): Promise<GraphEdge[]> {
+    const callers =
+      query.from === undefined
+        ? undefined
+        : new Set(typeof query.from === 'string' ? [query.from] : query.from);
     const matches: GraphEdge[] = [];
     for (const { edges } of this.files.values()) {
       for (const edge of edges) {
         if (query.kind !== undefined && edge.kind !== query.kind) continue;
         if (query.target !== undefined && edge.target !== query.target) continue;
-        if (query.from !== undefined && edge.from !== query.from) continue;
+        if (callers && (edge.from === undefined || !callers.has(edge.from))) continue;
         if (query.path !== undefined && edge.path !== query.path) continue;
         matches.push({ ...edge });
       }

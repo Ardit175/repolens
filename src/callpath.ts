@@ -7,7 +7,7 @@ import {
   SymbolNotFoundError,
 } from './context.js';
 import { normalisePath } from './deps.js';
-import type { GraphStore } from './graph/types.js';
+import type { GraphEdge, GraphStore } from './graph/types.js';
 import type { Language } from './language.js';
 import type { VectorStore } from './store/types.js';
 
@@ -96,8 +96,24 @@ async function isDefinedOrCalled(
   return calls.length > 0;
 }
 
+/** Call edges of every caller in `callers`, read with one store query and grouped by caller. */
+async function callsByCaller(
+  graph: GraphStore,
+  callers: string[],
+): Promise<Map<string, GraphEdge[]>> {
+  const edges = await graph.findEdges({ kind: 'call', from: callers, limit: Infinity });
+  const grouped = new Map<string, GraphEdge[]>();
+  for (const edge of edges) {
+    if (edge.from === undefined) continue;
+    const group = grouped.get(edge.from);
+    if (group) group.push(edge);
+    else grouped.set(edge.from, [edge]);
+  }
+  return grouped;
+}
+
 /**
- * Breadth-first search over call edges. Nodes are bare names, because calls are matched by name
+ * Breadth-first search over call edges, with one store query per level. Nodes are bare names, because calls are matched by name
  * only: two symbols that share a name are one node. Returns, for every name reached, the steps
  * that reach it from the previous level, and the depth at which `to` was reached (0 if never).
  */
@@ -108,19 +124,20 @@ async function search(
   maxDepth: number,
 ): Promise<{ parents: Map<string, Step[]>; depth: number; visited: number; truncated: boolean }> {
   const parents = new Map<string, Step[]>();
+  const addStep = (callee: string, step: Step): void => {
+    const steps = parents.get(callee);
+    if (steps) steps.push(step);
+    else parents.set(callee, [step]);
+  };
   const seen = new Set<string>([start]);
   let frontier = [start];
   let truncated = false;
   for (let depth = 1; depth <= maxDepth && frontier.length > 0; depth++) {
     const next = new Set<string>();
+    const calls = await callsByCaller(graph, frontier);
     for (const caller of frontier) {
-      const edges = await graph.findEdges({
-        kind: 'call',
-        from: caller,
-        limit: MAX_VISITED_NAMES,
-      });
       const first = new Map<string, Step>();
-      for (const edge of edges) {
+      for (const edge of calls.get(caller) ?? []) {
         if (first.has(edge.target)) continue;
         first.set(edge.target, {
           caller,
@@ -131,7 +148,7 @@ async function search(
       }
       for (const [callee, step] of first) {
         if (callee === to) {
-          parents.set(to, [...(parents.get(to) ?? []), step]);
+          addStep(to, step);
           continue;
         }
         if (seen.has(callee) && !next.has(callee)) continue;
@@ -143,7 +160,7 @@ async function search(
           seen.add(callee);
           next.add(callee);
         }
-        parents.set(callee, [...(parents.get(callee) ?? []), step]);
+        addStep(callee, step);
       }
     }
     if (parents.has(to)) return { parents, depth, visited: seen.size, truncated };

@@ -68,6 +68,19 @@ export function runGraphStoreContract(name: string, makeStore: () => Promise<Gra
       expect(await store.findEdges({ target: 'missing' })).toEqual([]);
     });
 
+    it('finds the edges of several callers at once', async () => {
+      await store.replaceFile('a.ts', 'ha', [
+        makeEdge('a.ts', { from: 'main', line: 3 }),
+        makeEdge('a.ts', { from: 'other', line: 4 }),
+        makeEdge('a.ts', { line: 5 }),
+      ]);
+      await store.replaceFile('b.ts', 'hb', [makeEdge('b.ts', { from: 'helper', line: 1 })]);
+      const edges = await store.findEdges({ kind: 'call', from: ['main', 'helper', 'missing'] });
+      expect(edges.map((e) => `${e.path}:${e.line}`)).toEqual(['a.ts:3', 'b.ts:1']);
+      expect(await store.findEdges({ from: [] })).toEqual([]);
+      expect(await store.findEdges({ from: ['main', 'helper'], limit: Infinity })).toHaveLength(2);
+    });
+
     it('orders by path then line and honours the limit', async () => {
       await store.replaceFile('b.ts', 'hb', [makeEdge('b.ts', { line: 2 })]);
       await store.replaceFile('a.ts', 'ha', [
