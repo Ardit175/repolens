@@ -384,37 +384,6 @@ Rules:
 
 The same output is available from the terminal with `repolens callpath <from> <to> [--path <file>] [--max-depth <n>] [--limit <n>] [--json] [--index <name>]`. It exits 0 when no path is found.
 
-## file_brief
-
-Gives what an editor needs to know before changing one indexed file, in one call. Use it to size up a file; use `file_context` when you need its code and `symbol_context` for one symbol.
-
-Arguments are `path` (the indexed file), `depth` (import levels followed to importers and tests, 1 to 5, default 3) and `limit` (entries per section, 1 to 50, default 20). An out-of-range `depth` or `limit` returns an error result, and so does a file that is not indexed (the message suggests close paths).
-
-Rules:
-
-- Symbols: every function, method and class of the file in source order (up to 200) with its lines and three counts of distinct files, not call sites: files that call the name and import this file within `depth` levels, files that call the name without importing it, and test files that call the name.
-- Imports: the file's direct imports that resolve to an indexed file, by line, and the imports that do not resolve.
-- Imported by: direct importers that are not test files, with the count of non-test files that import the file within `depth` levels. Test files that import it directly are counted on a separate line.
-- Tests to run: the test files `affected_tests` would pick for this file, each with its strongest reason.
-- Calls are matched by name, so counts may include unrelated symbols with the same name, most often the name-only ones. The text says when a section was cut to `limit`.
-
-The same output is available from the terminal with `repolens brief <file> [--depth <n>] [--limit <n>] [--json] [--index <name>]`.
-
-## task_context
-
-The place to start for a task described in plain words. In one call it gives the best matching files with the symbols that matched in each, how those files import each other, and which tests to run. Use `search_code` for raw hits, and `file_brief` or `symbol_context` to go deeper into one file or symbol.
-
-Arguments are `query` (the task), `path` and `language` (filters), `mode` (`hybrid` by default, or `semantic`), `files` (1 to 20, default 5), `depth` (import levels followed to tests, 1 to 5, default 3) and `include_tests` (default false). An empty `query` or an out-of-range `files` or `depth` returns an error result.
-
-Rules:
-
-- Files: the search runs with 50 hits, test files are dropped unless `include_tests` is set, and the hits are grouped by file in the order each file first appears. Each file lists up to 5 matched symbols with their lines and whether they matched by name, plus how many non-test files import it and how many files it imports.
-- Links: resolved imports between the selected files, with the lowest line for each pair.
-- Tests to run: the tests `affected_tests` picks for the selected non-test files, cut to 10, each with its strongest reason.
-- Matches are semantic and name based, links are resolved by path and test reasons by import or name, so name-only reasons need a check. The text says when something was left out because of a limit.
-
-The same output is available from the terminal with `repolens task <description> [--files <n>] [--depth <n>] [--path <prefix>] [--language <name>] [--semantic] [--include-tests] [--json] [--index <name>]`.
-
 ## task_context
 
 The place to start for a task described in plain words. In one call it gives the best matching files with the symbols that matched in each, how those files import each other, and which tests to run. Use `search_code` for raw hits, and `file_brief` or `symbol_context` to go deeper into one file or symbol.
