@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildProgram, main, type Deps } from './cli.js';
 import { InMemoryGraphStore } from './graph/store.js';
 import { baseFileReader, diffHunks, GitError, type ChurnOptions, type FileChurn } from './git.js';
+import type { HttpServeOptions } from './mcp/http.js';
 import { resolveIndexName, type IndexInfo } from './indexes.js';
 import type { Runtime } from './runtime.js';
 import { InMemoryVectorStore } from './store/index.js';
@@ -143,6 +144,11 @@ describe('repolens program', () => {
 describe('repolens index, search and doctor with a store', () => {
   const served: string[] = [];
   const serve = async (_runtime: Runtime, version: string) => void served.push(version);
+  const httpCalls: HttpServeOptions[] = [];
+  const serveHttp = async (_runtime: Runtime, _version: string, options: HttpServeOptions) => {
+    httpCalls.push(options);
+    return { url: `http://${options.host}:${options.port}/mcp` };
+  };
   const watchCalls: WatchOptions[] = [];
   const watcherClosed = { count: 0 };
   const exitCodes: number[] = [];
@@ -156,6 +162,8 @@ describe('repolens index, search and doctor with a store', () => {
   };
   const sigintListeners = process.listeners('SIGINT');
   afterEach(() => {
+    httpCalls.length = 0;
+    vi.unstubAllEnvs();
     watchCalls.length = 0;
     requestedIndexes.length = 0;
     changedCalls.length = 0;
@@ -220,6 +228,7 @@ describe('repolens index, search and doctor with a store', () => {
         fileChurn,
         dropIndex,
         serve,
+        serveHttp,
         watch,
         exit,
       },
@@ -349,6 +358,7 @@ describe('repolens index, search and doctor with a store', () => {
       fileChurn,
       dropIndex,
       serve,
+      serveHttp,
       watch,
       exit,
     };
@@ -361,6 +371,40 @@ describe('repolens index, search and doctor with a store', () => {
     const { deps } = memory();
     await runWith(deps, 'serve');
     expect(served).toEqual([expect.stringMatching(/^\d+\.\d+\.\d+/)]);
+  });
+
+  it('serve --http serves over HTTP instead of stdio and prints the URL to stderr', async () => {
+    vi.stubEnv('REPOLENS_HTTP_TOKEN', '');
+    served.length = 0;
+    const { deps } = memory();
+    await runWith(deps, 'serve', '--http');
+    expect(httpCalls).toEqual([{ host: '127.0.0.1', port: 7420 }]);
+    expect(served).toHaveLength(0);
+    expect(out).toBe('');
+    expect(err).toBe('Serving MCP on http://127.0.0.1:7420/mcp (no token)\n');
+  });
+
+  it('serve --http passes the port, host and token, and never prints the token', async () => {
+    vi.stubEnv('REPOLENS_HTTP_TOKEN', ' s3cret-token ');
+    const { deps } = memory();
+    await runWith(deps, 'serve', '--http', '9000', '--host', '0.0.0.0');
+    expect(httpCalls).toEqual([{ host: '0.0.0.0', port: 9000, token: 's3cret-token' }]);
+    expect(err).toContain('bearer token required');
+    expect(err).not.toContain('s3cret-token');
+  });
+
+  it('serve rejects a bad port, --host without --http, and reports a failed start', async () => {
+    const { deps } = memory();
+    await run('serve', '--http', '70000');
+    expect(err).toContain('must be a port between 1 and 65535');
+    await runWith(deps, 'serve', '--host', '0.0.0.0');
+    expect(err).toContain('--host needs --http.');
+    expect(httpCalls).toHaveLength(0);
+    process.exitCode = undefined;
+    const failing = { ...deps, serveHttp: () => Promise.reject(new Error('EADDRINUSE')) };
+    await runWith(failing, 'serve', '--http');
+    expect(err).toContain('error: EADDRINUSE');
+    expect(process.exitCode).toBe(1);
   });
 
   it('serve reports a missing Qdrant configuration', async () => {
@@ -377,6 +421,7 @@ describe('repolens index, search and doctor with a store', () => {
       fileChurn,
       dropIndex,
       serve,
+      serveHttp,
       watch,
       exit,
     };
