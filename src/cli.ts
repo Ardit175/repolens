@@ -89,6 +89,13 @@ import { indexRepository, type IndexStats } from './indexer.js';
 import { detectLanguage, hasKnownExtension } from './language.js';
 import { buildMapData } from './map/build.js';
 import { renderMapHtml } from './map/html.js';
+import {
+  DEFAULT_HTTP_HOST,
+  DEFAULT_HTTP_PORT,
+  serveHttp,
+  type HttpServeOptions,
+  type HttpServerHandle,
+} from './mcp/http.js';
 import { serveStdio } from './mcp/server.js';
 import {
   dropIndex,
@@ -146,6 +153,11 @@ export interface Deps {
   dropIndex: (name: string) => Promise<{ chunks: boolean; graph: boolean }>;
   createEmbeddings: () => EmbeddingProvider;
   serve: (runtime: Runtime, version: string) => Promise<void>;
+  serveHttp: (
+    runtime: Runtime,
+    version: string,
+    options: HttpServeOptions,
+  ) => Promise<Pick<HttpServerHandle, 'url'>>;
   watch: (options: WatchOptions) => Watcher;
   exit: (code: number) => void;
 }
@@ -161,6 +173,7 @@ const defaultDeps: Deps = {
   dropIndex: (name) => dropIndex(qdrantConnection(), name),
   createEmbeddings: () => createEmbeddingProvider(),
   serve: serveStdio,
+  serveHttp,
   watch: watchRepository,
   exit: (code) => process.exit(code),
 };
@@ -178,6 +191,12 @@ function parsePositiveInt(value: string): number {
     throw new InvalidArgumentError('must be a positive integer.');
   }
   return Number(value);
+}
+
+function parsePort(value: string): number {
+  const port = parsePositiveInt(value);
+  if (port > 65535) throw new InvalidArgumentError('must be a port between 1 and 65535.');
+  return port;
 }
 
 const INDEX_OPTION_HELP = 'index name (default: REPOLENS_INDEX, repolens.json or "repolens")';
@@ -363,6 +382,15 @@ function formatReindexed(stats: IndexStats, paths: string[]): string {
   const more = paths.length > 3 ? `, +${paths.length - 3} more` : '';
   const detail = paths.length > 0 ? ` (${shown}${more})` : '';
   return `Re-indexed: ${stats.filesChanged} changed, ${stats.filesRemoved} removed, ${stats.chunksEmbedded} chunks embedded${detail}\n`;
+}
+
+interface ServeOptions {
+  watch?: string;
+  root?: string;
+  index?: string;
+  /** True when --http is given without a port. */
+  http?: number | true;
+  host?: string;
 }
 
 interface WatchSession {
@@ -647,14 +675,28 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
   withIndexOption(
     program
       .command('serve')
-      .description('Serve the index to an MCP client over stdio (search_code, get_symbol, ...)')
+      .description(
+        'Serve the index to MCP clients over stdio, or over HTTP with --http (search_code, get_symbol, ...)',
+      )
+      .option(
+        '--http [port]',
+        `serve MCP over HTTP for several clients at once (default port ${DEFAULT_HTTP_PORT}); set REPOLENS_HTTP_TOKEN to require a bearer token`,
+        parsePort,
+      )
+      .option(
+        '--host <host>',
+        `address for --http (default ${DEFAULT_HTTP_HOST}); anything but loopback needs REPOLENS_HTTP_TOKEN`,
+      )
       .option('--watch <path>', 'index this directory first and keep the index fresh while serving')
       .option(
         '--root <path>',
         'repository checkout the index was built from, used by change_hotspots, co_change_pairs, file_experts, changed_symbols, review_summary and untested_changes',
       ),
-  ).action(async (options: { watch?: string; root?: string; index?: string }) => {
+  ).action(async (options: ServeOptions) => {
     try {
+      if (options.host !== undefined && options.http === undefined) {
+        throw new Error('--host needs --http.');
+      }
       const runtime = deps.createRuntime(options.index);
       const root = options.root ?? options.watch;
       if (root !== undefined) {
@@ -676,7 +718,17 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
           deps,
         );
       }
-      await deps.serve(runtime, readVersion());
+      if (options.http === undefined) {
+        await deps.serve(runtime, readVersion());
+        return;
+      }
+      const token = process.env.REPOLENS_HTTP_TOKEN?.trim();
+      const { url } = await deps.serveHttp(runtime, readVersion(), {
+        host: options.host ?? DEFAULT_HTTP_HOST,
+        port: options.http === true ? DEFAULT_HTTP_PORT : options.http,
+        ...(token ? { token } : {}),
+      });
+      io.err(`Serving MCP on ${url} (${token ? 'bearer token required' : 'no token'})\n`);
     } catch (error) {
       fail(io, error);
     }
