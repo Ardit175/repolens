@@ -150,6 +150,16 @@ Claude Desktop (`claude_desktop_config.json`):
 }
 ```
 
+To share one server between several clients, serve over HTTP. This keeps one watcher and one loaded embedding model instead of one per client:
+
+```bash
+export REPOLENS_HTTP_TOKEN=$(openssl rand -hex 32)   # optional on localhost, required with --host
+repolens serve --http --watch .                      # http://127.0.0.1:7420/mcp
+claude mcp add --transport http repolens http://127.0.0.1:7420/mcp --header "Authorization: Bearer $REPOLENS_HTTP_TOKEN"
+```
+
+See [Serving over HTTP](docs/configuration.md#serving-over-http) for the port, host and security rules.
+
 The package is not on npm yet (see M7), so until then build it (`npm run build`) and use `"command": "node", "args": ["/path/to/repolens/dist/cli.js", "serve"]`. The server writes only protocol messages to stdout; errors go to stderr.
 
 ## Status
