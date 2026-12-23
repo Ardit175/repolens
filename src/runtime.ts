@@ -22,15 +22,16 @@ export interface Runtime {
 
 /**
  * Builds the Qdrant store and embedding provider from environment variables. The index name
- * (option, then REPOLENS_INDEX, then `repolens`) picks the chunk and graph collections.
+ * (option, then REPOLENS_INDEX, then `repolens`) picks the chunk and graph collections. Pass
+ * `embeddings` to share one provider, and so one loaded model, between runtimes.
  */
 export function createRuntime(
   env: NodeJS.ProcessEnv = process.env,
-  options: { index?: string } = {},
+  options: { index?: string; embeddings?: EmbeddingProvider } = {},
 ): Runtime {
   const index = resolveIndexName(options.index, env);
   const connection = qdrantConnection(env);
   const store = new QdrantVectorStore({ ...connection, collection: index });
   const graph = new QdrantGraphStore({ ...connection, collection: graphCollection(index) });
-  return { index, store, graph, embeddings: createEmbeddingProvider(env) };
+  return { index, store, graph, embeddings: options.embeddings ?? createEmbeddingProvider(env) };
 }

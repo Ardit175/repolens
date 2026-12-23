@@ -145,13 +145,16 @@ describe('repolens index, search and doctor with a store', () => {
   const served: string[] = [];
   const serve = async (_runtime: Runtime, version: string) => void served.push(version);
   const httpCalls: HttpServeOptions[] = [];
+  const httpRuntimes: Runtime[] = [];
   const serveHttp = async (
-    _runtimes: readonly Runtime[],
+    runtimes: readonly Runtime[],
     _version: string,
     options: HttpServeOptions,
   ) => {
     httpCalls.push(options);
-    return { url: `http://${options.host}:${options.port}/mcp` };
+    httpRuntimes.push(...runtimes);
+    const url = `http://${options.host}:${options.port}/mcp`;
+    return { url, endpoints: runtimes.map(({ index }) => ({ index, url: `${url}/${index}` })) };
   };
   const watchCalls: WatchOptions[] = [];
   const watcherClosed = { count: 0 };
@@ -167,6 +170,7 @@ describe('repolens index, search and doctor with a store', () => {
   const sigintListeners = process.listeners('SIGINT');
   afterEach(() => {
     httpCalls.length = 0;
+    httpRuntimes.length = 0;
     vi.unstubAllEnvs();
     watchCalls.length = 0;
     requestedIndexes.length = 0;
@@ -409,6 +413,96 @@ describe('repolens index, search and doctor with a store', () => {
     await runWith(failing, 'serve', '--http');
     expect(err).toContain('error: EADDRINUSE');
     expect(process.exitCode).toBe(1);
+  });
+
+  describe('serve --project', () => {
+    /** Like memory(), but every index gets its own store, as in Qdrant. */
+    const separateStores = () => {
+      const shared: (Runtime['embeddings'] | undefined)[] = [];
+      const deps: Deps = {
+        ...memory().deps,
+        createRuntime: (index, embeddings) => {
+          shared.push(embeddings);
+          return {
+            index: resolveIndexName(index),
+            store: new InMemoryVectorStore(),
+            graph: new InMemoryGraphStore(),
+            embeddings: embeddings ?? new FakeEmbeddingProvider(),
+          };
+        },
+      };
+      return { deps, shared };
+    };
+    beforeEach(() => {
+      vi.stubEnv('REPOLENS_HTTP_TOKEN', '');
+      write('web/.git/HEAD');
+      write('api/.git/HEAD');
+      write('web/repolens.json', JSON.stringify({ index: 'shop-web', maxFileSize: 200 }));
+      write('web/cart.ts', 'export function cart() { return 1; }\n');
+      write('web/big.ts', `export const big = '${'b'.repeat(1000)}';\n`);
+      write('api/orders.ts', 'export function orders() { return 2; }\n');
+    });
+
+    it('indexes, watches and serves every project with its own config and one model', async () => {
+      // One name cannot fit several projects, so REPOLENS_INDEX does not apply here.
+      vi.stubEnv('REPOLENS_INDEX', 'ignored');
+      const { deps, shared } = separateStores();
+      await runWith(deps, 'serve', '--http', '--project', 'web', '--project', 'api');
+      expect(httpRuntimes.map(({ index, root }) => ({ index, root }))).toEqual([
+        { index: 'shop-web', root: path.join(dir, 'web') },
+        { index: 'api', root: path.join(dir, 'api') },
+      ]);
+      const [web, api] = httpRuntimes;
+      expect([...(await web!.store.listIdsByPath()).keys()].sort()).toEqual([
+        'cart.ts',
+        'repolens.json',
+      ]);
+      expect([...(await api!.store.listIdsByPath()).keys()]).toEqual(['orders.ts']);
+      expect(shared).toEqual([undefined, web!.embeddings]);
+      expect(watchCalls.map(({ root }) => root)).toEqual([web!.root, api!.root]);
+      expect(out).toBe('');
+      expect(err).toContain('Serving MCP on http://127.0.0.1:7420/mcp/shop-web (no token)\n');
+      expect(err).toContain('Serving MCP on http://127.0.0.1:7420/mcp/api (no token)\n');
+    });
+
+    it('closes every watcher on Ctrl+C', async () => {
+      const { deps } = separateStores();
+      await runWith(deps, 'serve', '--http', '--project', 'web', '--project', 'api');
+      const added = process.listeners('SIGINT').filter((l) => !sigintListeners.includes(l));
+      expect(added).toHaveLength(1);
+      (added[0] as () => void)();
+      await vi.waitFor(() => expect(exitCodes).toEqual([0]));
+      expect(watcherClosed.count).toBe(2);
+    });
+
+    it('closes the watchers when the server cannot start, so the process can exit', async () => {
+      const { deps } = separateStores();
+      const failing = { ...deps, serveHttp: () => Promise.reject(new Error('EADDRINUSE')) };
+      await runWith(failing, 'serve', '--http', '--project', 'web', '--project', 'api');
+      expect(watcherClosed.count).toBe(2);
+      expect(err).toContain('error: EADDRINUSE');
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('checks every project before indexing any', async () => {
+      const { deps, shared } = separateStores();
+      await runWith(deps, 'serve', '--http', '--project', 'web', '--project', 'missing');
+      expect(err).toContain('error: Not a directory: missing');
+      expect(shared).toHaveLength(0);
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('needs --http and rejects flags that only fit one project', async () => {
+      const { deps, shared } = separateStores();
+      await runWith(deps, 'serve', '--project', 'web');
+      expect(err).toContain('--project needs --http.');
+      for (const flag of ['--watch', '--root', '--index']) {
+        err = '';
+        await runWith(deps, 'serve', '--http', '--project', 'web', flag, 'api');
+        expect(err).toContain(`--project cannot be combined with ${flag}`);
+      }
+      expect(shared).toHaveLength(0);
+    });
   });
 
   it('serve reports a missing Qdrant configuration', async () => {

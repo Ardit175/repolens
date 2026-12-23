@@ -46,6 +46,12 @@ describe('createRuntime', () => {
     expect(createRuntime({ ...base, REPOLENS_INDEX: 'api' }, { index: 'web' }).index).toBe('web');
   });
 
+  it('reuses a given embedding provider', () => {
+    const env = { QDRANT_URL: 'http://qdrant:6333', REPOLENS_EMBEDDINGS: 'local' };
+    const { embeddings } = createRuntime(env, { index: 'web' });
+    expect(createRuntime(env, { index: 'api', embeddings }).embeddings).toBe(embeddings);
+  });
+
   describe('named indexes', () => {
     async function collectUrls(run: () => Promise<void>): Promise<string[]> {
       const urls: string[] = [];

@@ -97,6 +97,7 @@ import {
   type HttpServerHandle,
 } from './mcp/http.js';
 import { serveStdio } from './mcp/server.js';
+import { resolveProjects, type Project } from './projects.js';
 import {
   dropIndex,
   listIndexes,
@@ -142,7 +143,7 @@ const defaultIo: Io = {
 };
 
 export interface Deps {
-  createRuntime: (index?: string) => Runtime;
+  createRuntime: (index?: string, embeddings?: EmbeddingProvider) => Runtime;
   /** Directory that commands without a path argument start their repolens.json lookup from. */
   cwd: () => string;
   listIndexes: () => Promise<IndexInfo[]>;
@@ -157,14 +158,18 @@ export interface Deps {
     runtimes: readonly Runtime[],
     version: string,
     options: HttpServeOptions,
-  ) => Promise<Pick<HttpServerHandle, 'url'>>;
+  ) => Promise<Pick<HttpServerHandle, 'url' | 'endpoints'>>;
   watch: (options: WatchOptions) => Watcher;
   exit: (code: number) => void;
 }
 
 const defaultDeps: Deps = {
   cwd: () => process.cwd(),
-  createRuntime: (index) => createRuntime(process.env, index === undefined ? {} : { index }),
+  createRuntime: (index, embeddings) =>
+    createRuntime(process.env, {
+      ...(index === undefined ? {} : { index }),
+      ...(embeddings === undefined ? {} : { embeddings }),
+    }),
   listIndexes: () => listIndexes(qdrantConnection()),
   changedFiles,
   diffHunks,
@@ -391,6 +396,28 @@ interface ServeOptions {
   /** True when --http is given without a port. */
   http?: number | true;
   host?: string;
+  project?: string[];
+}
+
+/** Collects a repeatable option into a list. */
+function collect(value: string, previous: string[] = []): string[] {
+  return [...previous, value];
+}
+
+/** Rejects flag combinations of `serve` that would otherwise be ignored silently. */
+function checkServeOptions(options: ServeOptions): void {
+  if (options.host !== undefined && options.http === undefined) {
+    throw new Error('--host needs --http.');
+  }
+  if (options.project === undefined) return;
+  if (options.http === undefined) throw new Error('--project needs --http.');
+  for (const name of ['watch', 'root', 'index'] as const) {
+    if (options[name] !== undefined) {
+      throw new Error(
+        `--project cannot be combined with --${name}: each project is watched and gets its index from its own repolens.json.`,
+      );
+    }
+  }
 }
 
 interface WatchSession {
@@ -405,10 +432,10 @@ interface WatchSession {
 }
 
 /**
- * Runs one index pass, then keeps the index fresh with a watcher until Ctrl+C.
+ * Runs one index pass, then keeps the index fresh with a watcher until it is closed.
  * Resolves once the watcher is started; the fs watcher keeps the process alive.
  */
-async function indexAndWatch(session: WatchSession, deps: Deps): Promise<void> {
+async function indexAndWatch(session: WatchSession, deps: Deps): Promise<Watcher> {
   const { target, runtime, log, logError } = session;
   const watchState: WatchState = { root: target, passes: 0 };
   runtime.watch = watchState;
@@ -439,7 +466,7 @@ async function indexAndWatch(session: WatchSession, deps: Deps): Promise<void> {
   };
   const describeError = (error: unknown) =>
     error instanceof Error ? error.message : String(error);
-  const watcher = deps.watch({
+  return deps.watch({
     root: target,
     reindex,
     isIgnored: (relativePath) => isIgnored(relativePath),
@@ -460,8 +487,16 @@ async function indexAndWatch(session: WatchSession, deps: Deps): Promise<void> {
       deps.exit(1);
     },
   });
+}
+
+async function closeAll(watchers: readonly Watcher[]): Promise<void> {
+  await Promise.allSettled(watchers.map((watcher) => watcher.close()));
+}
+
+/** Ctrl+C closes every watcher, then exits. */
+function closeOnInterrupt(watchers: readonly Watcher[], deps: Deps): void {
   process.once('SIGINT', () => {
-    void watcher.close().finally(() => deps.exit(0));
+    void closeAll(watchers).finally(() => deps.exit(0));
   });
 }
 
@@ -484,6 +519,67 @@ function parseOutlineKinds(value: string): SymbolKind[] {
 function fail(io: Io, error: unknown): void {
   io.err(`error: ${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;
+}
+
+/** Prepares the one index of a plain `serve`, watching it when asked. Watchers are added to `watchers`. */
+async function startSingle(
+  options: ServeOptions,
+  config: ProjectConfig,
+  watchers: Watcher[],
+  io: Io,
+  deps: Deps,
+): Promise<Runtime> {
+  const runtime = deps.createRuntime(options.index);
+  const root = options.root ?? options.watch;
+  if (root !== undefined) {
+    assertDirectory(root);
+    runtime.root = root;
+  }
+  if (config.boundaries !== undefined) runtime.boundaries = config.boundaries;
+  if (options.watch !== undefined) {
+    assertDirectory(options.watch);
+    watchers.push(await watchForServe(options.watch, runtime, config, io, deps));
+  }
+  return runtime;
+}
+
+/** Indexes and watches every project of `serve --project`, one after the other, with one shared model. */
+async function startProjects(
+  projects: readonly Project[],
+  watchers: Watcher[],
+  io: Io,
+  deps: Deps,
+): Promise<Runtime[]> {
+  const runtimes: Runtime[] = [];
+  for (const { root, index, config } of projects) {
+    const runtime = deps.createRuntime(index, runtimes[0]?.embeddings);
+    runtime.root = root;
+    if (config.boundaries !== undefined) runtime.boundaries = config.boundaries;
+    watchers.push(await watchForServe(root, runtime, config, io, deps));
+    runtimes.push(runtime);
+  }
+  return runtimes;
+}
+
+/** indexAndWatch for `serve`: stdout may carry the MCP protocol, so all output goes to stderr. */
+function watchForServe(
+  target: string,
+  runtime: Runtime,
+  config: ProjectConfig,
+  io: Io,
+  deps: Deps,
+): Promise<Watcher> {
+  return indexAndWatch(
+    {
+      target,
+      index: runtime.index,
+      runtime,
+      log: io.err,
+      logError: io.err,
+      ...(config.maxFileSize === undefined ? {} : { maxFileSize: config.maxFileSize }),
+    },
+    deps,
+  );
 }
 
 /** Commands that never read repolens.json: init writes it, indexes and drop name indexes themselves. */
@@ -513,6 +609,8 @@ function declaresOption(command: Command, long: string): boolean {
  */
 function applyProjectConfig(command: Command, deps: Deps, io: Io): ProjectConfig | undefined {
   if (COMMANDS_WITHOUT_CONFIG.includes(command.name())) return undefined;
+  // `serve --project` reads the repolens.json of every project instead of the current directory's.
+  if (command.name() === 'serve' && command.opts<ServeOptions>().project) return undefined;
   let loaded;
   try {
     loaded = loadProjectConfig(configStartDir(command, deps));
@@ -654,7 +752,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
     async (target: string, options: { maxFileSize?: number; debounce: number; index?: string }) => {
       try {
         assertDirectory(target);
-        await indexAndWatch(
+        const watcher = await indexAndWatch(
           {
             target,
             index: resolveIndexName(options.index),
@@ -666,6 +764,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
           },
           deps,
         );
+        closeOnInterrupt([watcher], deps);
       } catch (error) {
         fail(io, error);
       }
@@ -687,52 +786,40 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         '--host <host>',
         `address for --http (default ${DEFAULT_HTTP_HOST}); anything but loopback needs REPOLENS_HTTP_TOKEN`,
       )
+      .option(
+        '--project <path>',
+        'with --http, index, watch and serve this project at /mcp/<index>; repeat it to serve several projects',
+        collect,
+      )
       .option('--watch <path>', 'index this directory first and keep the index fresh while serving')
       .option(
         '--root <path>',
         'repository checkout the index was built from, used by change_hotspots, co_change_pairs, file_experts, changed_symbols, review_summary and untested_changes',
       ),
   ).action(async (options: ServeOptions) => {
+    const watchers: Watcher[] = [];
     try {
-      if (options.host !== undefined && options.http === undefined) {
-        throw new Error('--host needs --http.');
-      }
-      const runtime = deps.createRuntime(options.index);
-      const root = options.root ?? options.watch;
-      if (root !== undefined) {
-        assertDirectory(root);
-        runtime.root = root;
-      }
-      if (projectConfig?.boundaries !== undefined) runtime.boundaries = projectConfig.boundaries;
-      if (options.watch !== undefined) {
-        assertDirectory(options.watch);
-        // stdout carries the MCP protocol, so all watch output goes to stderr.
-        await indexAndWatch(
-          {
-            target: options.watch,
-            index: resolveIndexName(options.index),
-            runtime,
-            log: io.err,
-            logError: io.err,
-            ...(projectConfig?.maxFileSize === undefined
-              ? {}
-              : { maxFileSize: projectConfig.maxFileSize }),
-          },
-          deps,
-        );
-      }
+      checkServeOptions(options);
+      const runtimes = options.project
+        ? await startProjects(resolveProjects(options.project, deps.cwd()), watchers, io, deps)
+        : [await startSingle(options, projectConfig ?? {}, watchers, io, deps)];
+      if (watchers.length > 0) closeOnInterrupt(watchers, deps);
       if (options.http === undefined) {
-        await deps.serve(runtime, readVersion());
+        await deps.serve(runtimes[0]!, readVersion());
         return;
       }
       const token = process.env.REPOLENS_HTTP_TOKEN?.trim();
-      const { url } = await deps.serveHttp([runtime], readVersion(), {
+      const { url, endpoints } = await deps.serveHttp(runtimes, readVersion(), {
         host: options.host ?? DEFAULT_HTTP_HOST,
         port: options.http === true ? DEFAULT_HTTP_PORT : options.http,
         ...(token ? { token } : {}),
       });
-      io.err(`Serving MCP on ${url} (${token ? 'bearer token required' : 'no token'})\n`);
+      const urls = options.project ? endpoints.map((endpoint) => endpoint.url) : [url];
+      const access = token ? 'bearer token required' : 'no token';
+      for (const served of urls) io.err(`Serving MCP on ${served} (${access})\n`);
     } catch (error) {
+      // An open watcher would keep a server that failed to start running.
+      await closeAll(watchers);
       fail(io, error);
     }
   });
