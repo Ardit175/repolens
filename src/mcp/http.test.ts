@@ -2,6 +2,8 @@ import { request as httpRequest } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { InMemoryGraphStore } from '../graph/store.js';
+import { InMemoryVectorStore } from '../store/index.js';
 import { seededRuntime } from './fixtures.js';
 import { isLoopbackHost, serveHttp, type HttpServeOptions, type HttpServerHandle } from './http.js';
 
@@ -10,7 +12,10 @@ const handles: HttpServerHandle[] = [];
 const clients: Client[] = [];
 
 async function start(options: HttpServeOptions = {}): Promise<HttpServerHandle> {
-  const handle = await serveHttp(await seededRuntime(), '1.2.3', { port: 0, ...options });
+  const handle = await serveHttp([await seededRuntime()], '1.2.3', {
+    port: 0,
+    ...options,
+  });
   handles.push(handle);
   return handle;
 }
@@ -96,6 +101,57 @@ describe('serveHttp', () => {
     results.forEach((result, i) => expect(JSON.stringify(result.content)).toContain(names[i]));
   });
 
+  it('serves each index under its own path and keeps their data apart', async () => {
+    const web = { ...(await seededRuntime()), index: 'web' };
+    const empty = {
+      ...web,
+      index: 'api',
+      store: new InMemoryVectorStore(),
+      graph: new InMemoryGraphStore(),
+    };
+    const handle = await serveHttp([web, empty], '1.2.3', { port: 0 });
+    handles.push(handle);
+    expect(handle.endpoints).toEqual([
+      { index: 'web', url: `${handle.url}/web` },
+      { index: 'api', url: `${handle.url}/api` },
+    ]);
+    const login = { name: 'get_symbol', arguments: { name: 'login' } };
+    const [webClient, apiClient] = await Promise.all(
+      handle.endpoints.map(({ url }) => connect(url)),
+    );
+    expect(JSON.stringify((await webClient!.callTool(login)).content)).toContain('password.length');
+    expect((await apiClient!.callTool(login)).isError).toBe(true);
+
+    for (const path of ['', '/', '/other', '/web/extra']) {
+      const reply = await send(`${handle.url}${path}`);
+      expect(reply.status).toBe(404);
+      expect(reply.body).toContain('/mcp/web, /mcp/api');
+    }
+  });
+
+  it('serves a single index under /mcp and under its own name', async () => {
+    const { url, endpoints } = await start();
+    expect(endpoints).toHaveLength(1);
+    expect((await send(url)).status).toBe(200);
+    expect((await send(endpoints[0]!.url)).status).toBe(200);
+    expect((await send(`${url}/other-project`)).status).toBe(404);
+  });
+
+  it('does not name the served indexes to a client without the token', async () => {
+    const { url } = await start({ token: TOKEN });
+    const reply = await send(`${url}/guess`);
+    expect(reply.status).toBe(401);
+    expect(reply.body).not.toContain('/mcp/');
+  });
+
+  it('refuses to serve no index or the same index twice', async () => {
+    const runtime = await seededRuntime();
+    await expect(serveHttp([], '1.2.3', { port: 0 })).rejects.toThrow('Nothing to serve');
+    await expect(serveHttp([runtime, runtime], '1.2.3', { port: 0 })).rejects.toThrow(
+      `Index "${runtime.index}" is served twice.`,
+    );
+  });
+
   it('requires the bearer token when one is set', async () => {
     const { url } = await start({ token: TOKEN });
     for (const authorization of [undefined, 'Bearer wrong', `Basic ${TOKEN}`, 'Bearer ']) {
@@ -152,7 +208,7 @@ describe('serveHttp', () => {
       new Error('internal detail'),
     );
     const log = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
-    const handle = await serveHttp(runtime, '1.2.3', { port: 0 });
+    const handle = await serveHttp([runtime], '1.2.3', { port: 0 });
     handles.push(handle);
     const reply = await send(handle.url);
     expect(reply.status).toBe(500);

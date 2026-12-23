@@ -145,7 +145,11 @@ describe('repolens index, search and doctor with a store', () => {
   const served: string[] = [];
   const serve = async (_runtime: Runtime, version: string) => void served.push(version);
   const httpCalls: HttpServeOptions[] = [];
-  const serveHttp = async (_runtime: Runtime, _version: string, options: HttpServeOptions) => {
+  const serveHttp = async (
+    _runtimes: readonly Runtime[],
+    _version: string,
+    options: HttpServeOptions,
+  ) => {
     httpCalls.push(options);
     return { url: `http://${options.host}:${options.port}/mcp` };
   };

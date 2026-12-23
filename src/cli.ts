@@ -154,7 +154,7 @@ export interface Deps {
   createEmbeddings: () => EmbeddingProvider;
   serve: (runtime: Runtime, version: string) => Promise<void>;
   serveHttp: (
-    runtime: Runtime,
+    runtimes: readonly Runtime[],
     version: string,
     options: HttpServeOptions,
   ) => Promise<Pick<HttpServerHandle, 'url'>>;
@@ -726,7 +726,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         return;
       }
       const token = process.env.REPOLENS_HTTP_TOKEN?.trim();
-      const { url } = await deps.serveHttp(runtime, readVersion(), {
+      const { url } = await deps.serveHttp([runtime], readVersion(), {
         host: options.host ?? DEFAULT_HTTP_HOST,
         port: options.http === true ? DEFAULT_HTTP_PORT : options.http,
         ...(token ? { token } : {}),
