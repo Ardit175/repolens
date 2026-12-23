@@ -158,6 +158,14 @@ repolens serve --http --watch .                      # http://127.0.0.1:7420/mcp
 claude mcp add --transport http repolens http://127.0.0.1:7420/mcp --header "Authorization: Bearer $REPOLENS_HTTP_TOKEN"
 ```
 
+One server can also hold several projects. Each one is indexed, watched and served at its own URL, `/mcp/<index>`, and `repolens init --mcp --http` writes the matching `.mcp.json` entry in a project:
+
+```bash
+repolens init ~/code/web --mcp --http
+repolens init ~/code/api --mcp --http
+repolens serve --http --project ~/code/web --project ~/code/api   # /mcp/web and /mcp/api
+```
+
 See [Serving over HTTP](docs/configuration.md#serving-over-http) for the port, host and security rules.
 
 The package is not on npm yet (see M7), so until then build it (`npm run build`) and use `"command": "node", "args": ["/path/to/repolens/dist/cli.js", "serve"]`. The server writes only protocol messages to stdout; errors go to stderr.
