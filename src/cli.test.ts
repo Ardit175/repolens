@@ -2481,6 +2481,18 @@ describe('repolens index, search and doctor with a store', () => {
       expect(requestedIndexes).toEqual(['watched']);
     });
 
+    it('serve --watch honours maxFileSize from repolens.json', async () => {
+      const { deps, store } = memory();
+      writeConfig('proj/repolens.json', { index: 'watched', maxFileSize: 100 });
+      write('proj/small.ts', 'export const a = 1;\n');
+      write('proj/big.ts', `export const b = '${'b'.repeat(1000)}';\n`);
+      await runWith(deps, 'serve', '--watch', path.join(dir, 'proj'));
+      expect([...(await store.listIdsByPath()).keys()].sort()).toEqual([
+        'repolens.json',
+        'small.ts',
+      ]);
+    });
+
     it('index --dry-run honours maxFileSize from repolens.json and lets the flag override it', async () => {
       const { deps } = memory();
       writeConfig('repolens.json', { maxFileSize: 100 });

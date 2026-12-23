@@ -714,6 +714,9 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
             runtime,
             log: io.err,
             logError: io.err,
+            ...(projectConfig?.maxFileSize === undefined
+              ? {}
+              : { maxFileSize: projectConfig.maxFileSize }),
           },
           deps,
         );
