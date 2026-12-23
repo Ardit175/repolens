@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.27.0](https://github.com/Ardit175/repolens/compare/repolens-v0.26.0...repolens-v0.27.0) (2026-12-23)
+
+
+### Features
+
+* index, watch and serve several projects with serve --http --project ([0e658d0](https://github.com/Ardit175/repolens/commit/0e658d095ba0b3183d8b57a6d58f41dffd5b9d45))
+* serve several indexes from one HTTP server under /mcp/&lt;index&gt; ([17061af](https://github.com/Ardit175/repolens/commit/17061af588870f6129387f11ae5e547ecbbbe7a6))
+* serve several projects from one HTTP server ([9f0937f](https://github.com/Ardit175/repolens/commit/9f0937f320d1c03817b7a1f3e42192e73fa6d164))
+* write a shared HTTP server entry with repolens init --mcp --http ([df7a962](https://github.com/Ardit175/repolens/commit/df7a96273273caed06c4e0002bf32f49ab7d13ae))
+
+
+### Bug Fixes
+
+* honour maxFileSize from repolens.json in serve --watch ([9be0d3a](https://github.com/Ardit175/repolens/commit/9be0d3ad6918fbd3ad9c687d7cf5bfb4680745de))
+
 ## [0.26.0](https://github.com/Ardit175/repolens/compare/repolens-v0.25.0...repolens-v0.26.0) (2026-12-22)
 
 
