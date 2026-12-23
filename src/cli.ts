@@ -163,7 +163,7 @@ export interface Deps {
   exit: (code: number) => void;
 }
 
-const defaultDeps: Deps = {
+export const defaultDeps: Deps = {
   cwd: () => process.cwd(),
   createRuntime: (index, embeddings) =>
     createRuntime(process.env, {
@@ -397,6 +397,14 @@ interface ServeOptions {
   http?: number | true;
   host?: string;
   project?: string[];
+}
+
+interface InitCommandOptions {
+  index?: string;
+  mcp?: boolean;
+  /** True when --http is given without a port. */
+  http?: number | true;
+  force?: boolean;
 }
 
 /** Collects a repeatable option into a list. */
@@ -1870,14 +1878,23 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
     .argument('[path]', 'project directory', '.')
     .option('--index <name>', 'index name (default: the directory name)')
     .option('--mcp', 'also add the repolens server to .mcp.json')
+    .option(
+      '--http [port]',
+      `with --mcp, connect to a shared \`repolens serve --http --project\` instead of starting a server (default port ${DEFAULT_HTTP_PORT})`,
+      parsePort,
+    )
     .option('--force', 'overwrite an existing repolens.json or "repolens" server entry')
-    .action((target: string, options: { index?: string; mcp?: boolean; force?: boolean }) => {
+    .action((target: string, options: InitCommandOptions) => {
       try {
+        if (options.http !== undefined && !options.mcp) throw new Error('--http needs --mcp.');
         const index = validateIndexName(options.index ?? defaultIndexName(target));
         const result = initProject({
           dir: target,
           index,
           ...(options.mcp ? { mcp: true } : {}),
+          ...(options.http === undefined
+            ? {}
+            : { httpPort: options.http === true ? DEFAULT_HTTP_PORT : options.http }),
           ...(options.force ? { force: true } : {}),
         });
         io.out(formatInitResult(result, index));

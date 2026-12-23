@@ -2660,6 +2660,23 @@ describe('repolens index, search and doctor with a store', () => {
       expect(out).toContain('unchanged .mcp.json');
     });
 
+    it('--mcp --http writes an HTTP entry with the chosen port', async () => {
+      await run('init', dir, '--index', 'x', '--mcp', '--http', '9000');
+      expect(readFileSync(path.join(dir, '.mcp.json'), 'utf8')).toContain(
+        '"url": "http://127.0.0.1:9000/mcp/x"',
+      );
+      expect(out).toContain('repolens serve --http 9000 --project');
+      await run('init', dir, '--index', 'x', '--mcp', '--http', '--force');
+      expect(readFileSync(path.join(dir, '.mcp.json'), 'utf8')).toContain(':7420/mcp/x"');
+    });
+
+    it('rejects --http without --mcp and writes nothing', async () => {
+      await run('init', dir, '--http');
+      expect(err).toContain('--http needs --mcp.');
+      expect(process.exitCode).toBe(1);
+      expect(existsSync(path.join(dir, 'repolens.json'))).toBe(false);
+    });
+
     it('skips an existing different config and overwrites it with --force', async () => {
       write('repolens.json', '{"index":"old"}');
       await run('init', dir, '--index', 'new');
