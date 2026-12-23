@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { CONFIG_FILE } from './config.js';
+import { CONFIG_FILE, defaultIndexName, readProjectConfig } from './config.js';
+import { DEFAULT_HTTP_HOST, DEFAULT_HTTP_PORT, indexPath } from './mcp/http.js';
 
 export interface InitOptions {
   /** Project directory (must exist and be a directory, else throw Error `Not a directory: <dir>`). */
@@ -10,6 +11,8 @@ export interface InitOptions {
   index: string;
   /** Also add the repolens server to <dir>/.mcp.json. */
   mcp?: boolean;
+  /** With `mcp`: point the entry at a shared `repolens serve --http` on this port instead of starting one. */
+  httpPort?: number;
   /** Overwrite an existing repolens.json / an existing "repolens" entry in .mcp.json. */
   force?: boolean;
 }
@@ -21,6 +24,8 @@ export interface InitResult {
   config: { path: string; action: FileAction };
   /** The Claude Code server file. Present only when `options.mcp` was set. */
   mcp?: { path: string; action: FileAction };
+  /** The command that starts the shared server. Present only when `options.httpPort` was set. */
+  serveCommand?: string;
 }
 
 const MCP_NAME = '.mcp.json';
@@ -44,13 +49,31 @@ function writeJson(path: string, value: unknown): void {
   writeFileSync(path, JSON.stringify(value, null, 2) + '\n', 'utf8');
 }
 
-/** The server entry written into .mcp.json. */
-export function mcpServerEntry(): { command: string; args: string[]; env: Record<string, string> } {
+/** The .mcp.json entry that starts a stdio server for this project. */
+export function mcpServerEntry(): JsonObject {
   return {
     command: 'npx',
     args: ['-y', '@ardit175/repolens', 'serve', '--watch', '.'],
     env: { QDRANT_URL: '${QDRANT_URL:-http://localhost:6333}' },
   };
+}
+
+/**
+ * The .mcp.json entry of a project on a shared HTTP server. The token stays a variable reference,
+ * so the file can be committed; it expands to nothing when the server needs no token.
+ */
+export function mcpHttpEntry(index: string, port: number): JsonObject {
+  return {
+    type: 'http',
+    url: `http://${DEFAULT_HTTP_HOST}:${port}${indexPath(index)}`,
+    headers: { Authorization: 'Bearer ${REPOLENS_HTTP_TOKEN:-}' },
+  };
+}
+
+/** The index `serve --project <dir>` uses: a skipped repolens.json keeps its own name. */
+function servedIndex(dir: string, config: InitResult['config'], index: string): string {
+  if (config.action !== 'skipped') return index;
+  return readProjectConfig(config.path).index ?? defaultIndexName(dir);
 }
 
 function writeConfig(path: string, index: string, force: boolean): FileAction {
@@ -65,8 +88,7 @@ function writeConfig(path: string, index: string, force: boolean): FileAction {
   return 'updated';
 }
 
-function writeMcp(path: string, force: boolean): FileAction {
-  const entry = mcpServerEntry();
+function writeMcp(path: string, entry: JsonObject, force: boolean): FileAction {
   if (!existsSync(path)) {
     writeJson(path, { mcpServers: { repolens: entry } });
     return 'created';
@@ -94,7 +116,16 @@ export function initProject(options: InitOptions): InitResult {
   };
   if (options.mcp) {
     const mcpPath = join(dir, MCP_NAME);
-    result.mcp = { path: mcpPath, action: writeMcp(mcpPath, force) };
+    const { httpPort } = options;
+    const entry =
+      httpPort === undefined
+        ? mcpServerEntry()
+        : mcpHttpEntry(servedIndex(dir, result.config, options.index), httpPort);
+    result.mcp = { path: mcpPath, action: writeMcp(mcpPath, entry, force) };
+    if (httpPort !== undefined) {
+      const port = httpPort === DEFAULT_HTTP_PORT ? '' : ` ${httpPort}`;
+      result.serveCommand = `repolens serve --http${port} --project ${JSON.stringify(dir)}`;
+    }
   }
   return result;
 }
@@ -131,6 +162,12 @@ function describeMcp(action: FileAction): string {
 export function formatInitResult(result: InitResult, index: string): string {
   const lines = [describeConfig(result.config.action, index)];
   if (result.mcp) lines.push(describeMcp(result.mcp.action));
+  if (result.serveCommand !== undefined) {
+    lines.push(
+      `Next: start Qdrant (docker compose up -d qdrant), run ${result.serveCommand} (repeat --project to share it with more projects) and restart Claude Code`,
+    );
+    return lines.join('\n') + '\n';
+  }
   lines.push(
     result.mcp
       ? 'Next: start Qdrant (docker compose up -d qdrant) and restart Claude Code; the server indexes this directory on start'

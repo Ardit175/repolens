@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { defaultIndexName } from './config.js';
 import { formatInitResult, initProject, mcpServerEntry } from './init.js';
 
 let dir: string;
@@ -151,6 +152,55 @@ describe('initProject .mcp.json', () => {
   });
 });
 
+describe('initProject .mcp.json for a shared HTTP server', () => {
+  const url = () =>
+    (JSON.parse(read('.mcp.json')) as { mcpServers: { repolens: { url: string } } }).mcpServers
+      .repolens.url;
+
+  it('points at the endpoint of the index and never contains a token', () => {
+    const result = initProject({ dir, index: 'web', mcp: true, httpPort: 7420 });
+    expect(JSON.parse(read('.mcp.json'))).toEqual({
+      mcpServers: {
+        repolens: {
+          type: 'http',
+          url: 'http://127.0.0.1:7420/mcp/web',
+          headers: { Authorization: 'Bearer ${REPOLENS_HTTP_TOKEN:-}' },
+        },
+      },
+    });
+    expect(result.serveCommand).toBe(`repolens serve --http --project "${dir}"`);
+  });
+
+  it('uses another port in the URL and in the serve command', () => {
+    const result = initProject({ dir, index: 'web', mcp: true, httpPort: 9000 });
+    expect(url()).toBe('http://127.0.0.1:9000/mcp/web');
+    expect(result.serveCommand).toContain('--http 9000 ');
+  });
+
+  it('uses the index of an existing repolens.json that was not overwritten', () => {
+    write('repolens.json', '{"index":"old"}');
+    initProject({ dir, index: 'new', mcp: true, httpPort: 7420 });
+    expect(url()).toBe('http://127.0.0.1:7420/mcp/old');
+    initProject({ dir, index: 'new', mcp: true, httpPort: 7420, force: true });
+    expect(url()).toBe('http://127.0.0.1:7420/mcp/new');
+  });
+
+  it('falls back to the directory name when that repolens.json names no index', () => {
+    write('repolens.json', '{"maxFileSize":100}');
+    initProject({ dir, index: 'new', mcp: true, httpPort: 7420 });
+    expect(url()).toBe(`http://127.0.0.1:7420/mcp/${defaultIndexName(dir)}`);
+  });
+
+  it('replaces a stdio entry only with force', () => {
+    initProject({ dir, index: 'web', mcp: true });
+    const again = (force: boolean) =>
+      initProject({ dir, index: 'web', mcp: true, httpPort: 7420, force }).mcp?.action;
+    expect(again(false)).toBe('skipped');
+    expect(again(true)).toBe('updated');
+    expect(again(false)).toBe('unchanged');
+  });
+});
+
 describe('formatInitResult', () => {
   const config = (action: 'created' | 'updated' | 'unchanged' | 'skipped') => ({
     path: '/p/repolens.json',
@@ -166,6 +216,19 @@ describe('formatInitResult', () => {
       'created repolens.json (index "my-repo")\n' +
         'Next: repolens index . then add the server with repolens init --mcp or see README\n',
     );
+  });
+
+  it('tells how to start the shared server', () => {
+    const text = formatInitResult(
+      {
+        config: config('created'),
+        mcp: mcp('created'),
+        serveCommand: 'repolens serve --http --project "/p"',
+      },
+      'x',
+    );
+    expect(text).toContain('run repolens serve --http --project "/p" (repeat --project');
+    expect(text.match(/Next:/g)).toHaveLength(1);
   });
 
   it('describes every config action', () => {

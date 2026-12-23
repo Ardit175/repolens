@@ -155,3 +155,5 @@ Answer:
 
 ### M19 Shared server
 - [x] MCP over HTTP: `repolens serve --http [port] [--host <host>]` serves every tool and prompt over stateless Streamable HTTP at `/mcp` (default `127.0.0.1:7420`), so several clients share one process, watcher and embedding model. Host and Origin checks, an optional bearer token from `REPOLENS_HTTP_TOKEN` that is mandatory beyond loopback, tested with the MCP client SDK against a real process
+- [x] Several projects on one server: `repolens serve --http --project <path>` (repeatable, up to 20) indexes, watches and serves each project at `/mcp/<index>` with its own `repolens.json` and one shared embedding model; `/mcp` alone answers 404 when it would be ambiguous. `repolens init --mcp --http [port]` writes the matching HTTP entry to `.mcp.json` with the token as a variable reference. Tested end to end against real Qdrant with two watched projects. M19 is complete
+- [x] Review fix: `serve --watch` ignored `maxFileSize` from `repolens.json`, so it indexed files that `index` and `watch` skip
