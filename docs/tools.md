@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers twenty-eight read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else.
+`repolens serve` registers twenty-eight read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else. `serve --tools` or `tools` in `repolens.json` limits which ones are served (see [choosing tools](configuration.md#choosing-tools)).
 
 | Tool                  | Arguments                                                                                                                                                                                                                | Returns                                                                                                                                                   |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -150,6 +150,8 @@ Claude Desktop (`claude_desktop_config.json`):
 }
 ```
 
+Every tool definition takes up context in the client's model. `repolens tools` shows what each one costs, and `repolens serve --tools core,review` (or `"tools": ["core", "review"]` in `repolens.json`) serves only the groups you use. See [choosing tools](docs/configuration.md#choosing-tools).
+
 To share one server between several clients, serve over HTTP. This keeps one watcher and one loaded embedding model instead of one per client:
 
 ```bash

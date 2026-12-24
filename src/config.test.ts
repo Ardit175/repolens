@@ -150,6 +150,28 @@ describe('readProjectConfig', () => {
   );
 });
 
+describe('readProjectConfig tools', () => {
+  it('expands groups and tool names', () => {
+    const file = write(root, JSON.stringify({ tools: ['history', 'search_code'] }));
+    expect(readProjectConfig(file).tools).toEqual([
+      'search_code',
+      'change_hotspots',
+      'co_change_pairs',
+      'file_experts',
+    ]);
+  });
+
+  it.each([
+    ['a string', 'core', '"tools" must be an array of tool or group names'],
+    ['a non-string entry', ['core', 1], '"tools" must be an array of tool or group names'],
+    ['an empty list', [], '"tools": at least one tool or group is needed'],
+    ['an unknown name', ['cor'], '"tools": unknown tool or group "cor"'],
+  ])('rejects %s', (_case, tools, message) => {
+    const file = write(root, JSON.stringify({ tools }));
+    expect(() => readProjectConfig(file)).toThrow(`${file}: ${message}`);
+  });
+});
+
 describe('readProjectConfig boundaries', () => {
   function boundaries(value: unknown): string {
     return write(root, JSON.stringify({ boundaries: value }));

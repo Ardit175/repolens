@@ -96,6 +96,7 @@ import {
   type HttpServeOptions,
   type HttpServerHandle,
 } from './mcp/http.js';
+import { describeTools, formatToolReport } from './mcp/describe.js';
 import { serveStdio } from './mcp/server.js';
 import { resolveProjects, type Project } from './projects.js';
 import {
@@ -128,6 +129,7 @@ import { formatChangeHotspots, getChangeHotspots, MAX_HOTSPOT_LIMIT } from './ho
 import { findDuplicateCode, formatDuplicateCode, MAX_DUPLICATE_GROUPS } from './duplicates.js';
 import { findSimilarCode, formatSimilarCode, MAX_SIMILAR_LIMIT } from './similar.js';
 import { formatUnimportedFiles, getUnimportedFiles } from './orphans.js';
+import { resolveTools, type ToolName } from './toolsets.js';
 import { formatUnusedSymbols, getUnusedSymbols } from './unused.js';
 import { loadIgnoreFilter, walkFiles } from './walker.js';
 import { watchRepository, type WatchOptions, type Watcher } from './watch.js';
@@ -202,6 +204,16 @@ function parsePort(value: string): number {
   const port = parsePositiveInt(value);
   if (port > 65535) throw new InvalidArgumentError('must be a port between 1 and 65535.');
   return port;
+}
+
+/** Reads a comma-separated list of tool and group names, e.g. `core,call_graph`. */
+function parseTools(value: string): ToolName[] {
+  const entries = value.split(',').map((entry) => entry.trim());
+  try {
+    return resolveTools(entries.filter((entry) => entry !== ''));
+  } catch (error) {
+    throw new InvalidArgumentError(error instanceof Error ? error.message : String(error));
+  }
 }
 
 const INDEX_OPTION_HELP = 'index name (default: REPOLENS_INDEX, repolens.json or "repolens")';
@@ -397,6 +409,7 @@ interface ServeOptions {
   http?: number | true;
   host?: string;
   project?: string[];
+  tools?: ToolName[];
 }
 
 interface InitCommandOptions {
@@ -529,6 +542,13 @@ function fail(io: Io, error: unknown): void {
   process.exitCode = 1;
 }
 
+/** Hands the repolens.json keys the tools read to the runtime; --tools wins over the file. */
+function applyServeConfig(runtime: Runtime, options: ServeOptions, config: ProjectConfig): void {
+  if (config.boundaries !== undefined) runtime.boundaries = config.boundaries;
+  const tools = options.tools ?? config.tools;
+  if (tools !== undefined) runtime.tools = tools;
+}
+
 /** Prepares the one index of a plain `serve`, watching it when asked. Watchers are added to `watchers`. */
 async function startSingle(
   options: ServeOptions,
@@ -543,7 +563,7 @@ async function startSingle(
     assertDirectory(root);
     runtime.root = root;
   }
-  if (config.boundaries !== undefined) runtime.boundaries = config.boundaries;
+  applyServeConfig(runtime, options, config);
   if (options.watch !== undefined) {
     assertDirectory(options.watch);
     watchers.push(await watchForServe(options.watch, runtime, config, io, deps));
@@ -554,6 +574,7 @@ async function startSingle(
 /** Indexes and watches every project of `serve --project`, one after the other, with one shared model. */
 async function startProjects(
   projects: readonly Project[],
+  options: ServeOptions,
   watchers: Watcher[],
   io: Io,
   deps: Deps,
@@ -562,7 +583,7 @@ async function startProjects(
   for (const { root, index, config } of projects) {
     const runtime = deps.createRuntime(index, runtimes[0]?.embeddings);
     runtime.root = root;
-    if (config.boundaries !== undefined) runtime.boundaries = config.boundaries;
+    applyServeConfig(runtime, options, config);
     watchers.push(await watchForServe(root, runtime, config, io, deps));
     runtimes.push(runtime);
   }
@@ -803,13 +824,24 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       .option(
         '--root <path>',
         'repository checkout the index was built from, used by change_hotspots, co_change_pairs, file_experts, changed_symbols, review_summary and untested_changes',
+      )
+      .option(
+        '--tools <names>',
+        'serve only these MCP tools: comma-separated tool or group names, see `repolens tools` (default: repolens.json or all)',
+        parseTools,
       ),
   ).action(async (options: ServeOptions) => {
     const watchers: Watcher[] = [];
     try {
       checkServeOptions(options);
       const runtimes = options.project
-        ? await startProjects(resolveProjects(options.project, deps.cwd()), watchers, io, deps)
+        ? await startProjects(
+            resolveProjects(options.project, deps.cwd()),
+            options,
+            watchers,
+            io,
+            deps,
+          )
         : [await startSingle(options, projectConfig ?? {}, watchers, io, deps)];
       if (watchers.length > 0) closeOnInterrupt(watchers, deps);
       if (options.http === undefined) {
@@ -831,6 +863,24 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       fail(io, error);
     }
   });
+
+  program
+    .command('tools')
+    .description('List the MCP tools by group, which ones serve offers here and what they cost')
+    .argument(
+      '[names]',
+      'preview this selection instead of repolens.json, e.g. core,review',
+      parseTools,
+    )
+    .option('--json', 'print the list as JSON')
+    .action(async (names: ToolName[] | undefined, options: { json?: boolean }) => {
+      try {
+        const report = await describeTools(readVersion(), names ?? projectConfig?.tools);
+        io.out((options.json ? JSON.stringify(report, null, 2) : formatToolReport(report)) + '\n');
+      } catch (error) {
+        fail(io, error);
+      }
+    });
 
   withIndexOption(
     program

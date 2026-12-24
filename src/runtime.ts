@@ -5,6 +5,7 @@ import type { GraphStore } from './graph/types.js';
 import { graphCollection, qdrantConnection, resolveIndexName } from './indexes.js';
 import { QdrantVectorStore, type VectorStore } from './store/index.js';
 import type { WatchState } from './status.js';
+import type { ToolName } from './toolsets.js';
 
 export interface Runtime {
   /** The resolved index name. */
@@ -18,6 +19,8 @@ export interface Runtime {
   root?: string;
   /** Import boundary rules from repolens.json; set by `serve`, read by boundary_violations. */
   boundaries?: BoundaryRule[];
+  /** The MCP tools to serve, from `serve --tools` or repolens.json; every tool when unset. */
+  tools?: readonly ToolName[];
 }
 
 /**
