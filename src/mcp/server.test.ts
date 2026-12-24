@@ -9,13 +9,19 @@ import { chunkFile } from '../chunker/index.js';
 import { chunkId } from '../store/index.js';
 import { FakeEmbeddingProvider } from '../testing.js';
 import { SOURCES, seededRuntime } from './fixtures.js';
+import { TOOL_NAMES, type ToolName } from '../toolsets.js';
 import { createServer } from './server.js';
 
 let client: Client;
 
-async function connect(withTests = false, root?: string): Promise<void> {
+async function connect(
+  withTests = false,
+  root?: string,
+  tools?: readonly ToolName[],
+): Promise<void> {
   const runtime = await seededRuntime({ withTests });
   if (root !== undefined) runtime.root = root;
+  if (tools !== undefined) runtime.tools = tools;
   const server = createServer(runtime, '1.2.3');
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   client = new Client({ name: 'test', version: '0' });
@@ -73,6 +79,28 @@ describe('repolens MCP server', () => {
     const search = tools.find((t) => t.name === 'search_code');
     expect(search?.inputSchema.required).toEqual(['query']);
     expect(search?.annotations?.readOnlyHint).toBe(true);
+  });
+
+  it('registers exactly the tools that the groups name', async () => {
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name).sort()).toEqual([...TOOL_NAMES].sort());
+  });
+
+  it('serves only the selected tools and keeps the prompts', async () => {
+    await client.close();
+    await connect(false, undefined, ['get_symbol', 'list_files']);
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toEqual(['get_symbol', 'list_files']);
+    expect((await call('list_files', {})).text).toContain('src/db.ts');
+    const left = await call('search_code', { query: 'login' });
+    expect(left.isError).toBe(true);
+    expect(left.text).toContain('Tool search_code disabled');
+    expect((await client.listPrompts()).prompts).toHaveLength(3);
+    const prompt = await client.getPrompt({
+      name: 'before_editing',
+      arguments: { file: 'src/db.ts' },
+    });
+    expect(JSON.stringify(prompt.messages)).toContain('repolens file_brief');
   });
 
   it('search_code returns matching code', async () => {

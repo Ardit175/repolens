@@ -24,6 +24,7 @@ import { DEFAULT_UNTESTED_LIMIT, MAX_UNTESTED_LIMIT } from '../untested.js';
 import { MAX_SIMILAR_LIMIT } from '../similar.js';
 import { DEFAULT_TASK_FILES, MAX_TASK_FILES } from '../task.js';
 import type { Runtime } from '../runtime.js';
+import { TOOL_NAMES } from '../toolsets.js';
 import { registerPrompts } from './prompts.js';
 import {
   affectedTests,
@@ -74,8 +75,15 @@ async function respond(run: () => Promise<string>): Promise<CallToolResult> {
 
 export function createServer(runtime: Runtime, version: string): McpServer {
   const server = new McpServer({ name: 'repolens', version });
+  const served: readonly string[] = runtime.tools ?? TOOL_NAMES;
+  /** A tool left out by the selection is not listed, and calling it anyway says it is disabled. */
+  const registerTool: McpServer['registerTool'] = (name, config, handler) => {
+    const tool = server.registerTool(name, config, handler);
+    if (!served.includes(name)) tool.disable();
+    return tool;
+  };
 
-  server.registerTool(
+  registerTool(
     'search_code',
     {
       description:
@@ -97,7 +105,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => searchCode(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'get_symbol',
     {
       description:
@@ -111,7 +119,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => getSymbol(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'list_files',
     {
       description: 'Lists the files in the index, optionally under a directory.',
@@ -124,7 +132,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => listFiles(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'file_context',
     {
       description: 'Shows one indexed file as an outline of its symbols followed by their code.',
@@ -134,7 +142,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => fileContext(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'find_references',
     {
       description:
@@ -154,7 +162,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => findReferences(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'call_graph',
     {
       description:
@@ -175,7 +183,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => callGraph(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'file_dependencies',
     {
       description:
@@ -199,7 +207,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => fileDependencies(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'change_impact',
     {
       description:
@@ -223,7 +231,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => changeImpact(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'affected_tests',
     {
       description:
@@ -247,7 +255,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => affectedTests(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'unused_symbols',
     {
       description:
@@ -269,7 +277,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => unusedSymbols(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'import_cycles',
     {
       description:
@@ -286,7 +294,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => importCycles(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'unimported_files',
     {
       description:
@@ -305,7 +313,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => unimportedFiles(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'hub_files',
     {
       description:
@@ -338,7 +346,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => hubFiles(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'boundary_violations',
     {
       description:
@@ -359,7 +367,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => boundaryViolations(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'change_hotspots',
     {
       description:
@@ -401,7 +409,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => changeHotspots(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'co_change_pairs',
     {
       description:
@@ -463,7 +471,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => coChangePairs(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'file_experts',
     {
       description:
@@ -506,7 +514,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => fileExperts(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'changed_symbols',
     {
       description:
@@ -538,7 +546,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => changedSymbols(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'review_summary',
     {
       description:
@@ -586,7 +594,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => reviewSummary(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'untested_changes',
     {
       description:
@@ -635,7 +643,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => untestedChanges(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'symbol_context',
     {
       description:
@@ -676,7 +684,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => symbolContext(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'file_brief',
     {
       description:
@@ -707,7 +715,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => fileBrief(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'task_context',
     {
       description:
@@ -746,7 +754,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => taskContext(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'call_path',
     {
       description:
@@ -791,7 +799,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => callPath(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'similar_code',
     {
       description:
@@ -836,7 +844,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => similarCode(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'duplicate_code',
     {
       description:
@@ -875,7 +883,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => duplicateCode(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'symbol_outline',
     {
       description:
@@ -899,7 +907,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     (input) => respond(() => symbolOutline(runtime, input)),
   );
 
-  server.registerTool(
+  registerTool(
     'index_status',
     {
       description:
