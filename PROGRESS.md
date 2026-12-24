@@ -332,3 +332,9 @@ One entry per scheduled run, newest last.
 - Next: merge the release PR for M19, then plan a new milestone. The M3 smoke test and the M7 items are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN).
 - Design decision: the project is part of the URL and not an argument on each tool. With an argument, a model could forget it and get answers from the wrong repository, and all 28 tool schemas would grow. With a URL per project, the client's config picks the repository once and every tool works unchanged.
 - LinkedIn: repolens can now serve several repositories from one local process, and each AI assistant connects to exactly the project it is working on.
+
+## 2026-12-24 M20 Tool selection
+- Built: `repolens serve --tools core,review` and a `tools` key in `repolens.json`, which limit the MCP tools a server offers, and `repolens tools`, which lists every tool by group with the size of its definition. All 28 definitions are about 7,400 tokens (estimated at 4 characters per token); `core,review` is about 2,200. Tested with unit tests, CLI tests, the in-process MCP client and a real stdio process. M20 is complete.
+- Next: merge the release PR for M20, then plan a new milestone. The M3 smoke test and the M7 items are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN); the proxy still answered 403 for Azure today.
+- Design decision: all tools stay on by default and a project opts into fewer. A smaller default would save context for everyone, but existing users would lose tools after an update without knowing why. The `repolens tools` command shows the cost instead, so the choice is made with numbers.
+- LinkedIn: repolens can now serve only the tools a project needs, because every tool an AI assistant can see takes up part of its working memory.
