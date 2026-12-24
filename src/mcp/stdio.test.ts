@@ -40,6 +40,30 @@ describe('repolens serve over stdio', () => {
   }, 30_000);
 });
 
+describe('repolens serve --tools', () => {
+  it('lists only the selected tools to a real client', async () => {
+    const transport = new StdioClientTransport({
+      command: tsx,
+      args: [cli, 'serve', '--tools', 'history,get_symbol'],
+      env: { PATH: process.env.PATH ?? '', QDRANT_URL: 'http://127.0.0.1:1' },
+      stderr: 'pipe',
+    });
+    const client = new Client({ name: 'tools-test', version: '0' });
+    try {
+      await client.connect(transport);
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name).sort()).toEqual([
+        'change_hotspots',
+        'co_change_pairs',
+        'file_experts',
+        'get_symbol',
+      ]);
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
+});
+
 describe('repolens serve --http', () => {
   it('starts as a real process, prints its URL and answers an authorised client', async () => {
     const child = spawn(process.execPath, ['--import', 'tsx', cli, 'serve', '--http', '17420'], {

@@ -437,7 +437,10 @@ describe('repolens index, search and doctor with a store', () => {
       vi.stubEnv('REPOLENS_HTTP_TOKEN', '');
       write('web/.git/HEAD');
       write('api/.git/HEAD');
-      write('web/repolens.json', JSON.stringify({ index: 'shop-web', maxFileSize: 200 }));
+      write(
+        'web/repolens.json',
+        JSON.stringify({ index: 'shop-web', maxFileSize: 200, tools: ['get_symbol'] }),
+      );
       write('web/cart.ts', 'export function cart() { return 1; }\n');
       write('web/big.ts', `export const big = '${'b'.repeat(1000)}';\n`);
       write('api/orders.ts', 'export function orders() { return 2; }\n');
@@ -458,6 +461,8 @@ describe('repolens index, search and doctor with a store', () => {
         'repolens.json',
       ]);
       expect([...(await api!.store.listIdsByPath()).keys()]).toEqual(['orders.ts']);
+      expect(web!.tools).toEqual(['get_symbol']);
+      expect(api!.tools).toBeUndefined();
       expect(shared).toEqual([undefined, web!.embeddings]);
       expect(watchCalls.map(({ root }) => root)).toEqual([web!.root, api!.root]);
       expect(out).toBe('');
@@ -1935,6 +1940,65 @@ describe('repolens index, search and doctor with a store', () => {
     expect(seen.pop()?.root).toBe(other);
     await runWith(capture, 'serve', '--watch', dir);
     expect(seen.pop()?.root).toBe(dir);
+  });
+
+  it('serve takes the tools from repolens.json, and --tools wins over it', async () => {
+    write('.git/HEAD');
+    write('repolens.json', JSON.stringify({ tools: ['history'] }));
+    const { deps } = memory();
+    const seen: (Runtime | undefined)[] = [];
+    const capture = {
+      ...deps,
+      cwd: () => dir,
+      serve: async (runtime: Runtime) => void seen.push(runtime),
+    };
+    await runWith(capture, 'serve');
+    expect(seen.pop()?.tools).toEqual(['change_hotspots', 'co_change_pairs', 'file_experts']);
+    await runWith(capture, 'serve', '--tools', 'get_symbol, search_code');
+    expect(seen.pop()?.tools).toEqual(['search_code', 'get_symbol']);
+    await runWith(capture, 'serve', '--tools', 'all');
+    expect(seen.pop()?.tools).toHaveLength(28);
+  });
+
+  it('serve serves every tool without a selection and rejects bad --tools values', async () => {
+    const { deps } = memory();
+    const seen: (Runtime | undefined)[] = [];
+    const capture = {
+      ...deps,
+      cwd: () => dir,
+      serve: async (runtime: Runtime) => void seen.push(runtime),
+    };
+    await runWith(capture, 'serve');
+    expect(seen.pop()?.tools).toBeUndefined();
+    await expect(runWith(capture, 'serve', '--tools', 'nope')).rejects.toThrow(
+      'unknown tool or group "nope"',
+    );
+    await expect(runWith(capture, 'serve', '--tools', ',')).rejects.toThrow(
+      'at least one tool or group is needed',
+    );
+    expect(seen).toHaveLength(0);
+  });
+
+  it('tools shows the selection of repolens.json, or previews the given one', async () => {
+    write('.git/HEAD');
+    write('repolens.json', JSON.stringify({ tools: ['core'] }));
+    const deps: Deps = {
+      ...memory().deps,
+      cwd: () => dir,
+      createRuntime: () => {
+        throw new Error('tools must not need a store');
+      },
+    };
+    await runWith(deps, 'tools');
+    expect(out).toContain('[x] search_code');
+    expect(out).toContain('[ ] call_graph');
+    expect(out).toContain('Served: 6 of 28 tools');
+    out = '';
+    await runWith(deps, 'tools', 'call_graph', '--json');
+    const report = JSON.parse(out) as { served: { tools: number }; total: { tools: number } };
+    expect(report.served.tools).toBe(1);
+    expect(report.total.tools).toBe(28);
+    expect(process.exitCode).toBeUndefined();
   });
 
   it('serve --root rejects a path that is not a directory', async () => {
