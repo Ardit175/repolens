@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { toDirectoryPrefix } from './deps.js';
 import { DEFAULT_INDEX, validateIndexName } from './indexes.js';
+import { resolveTools, type ToolName } from './toolsets.js';
 
 export const CONFIG_FILE = 'repolens.json';
 
@@ -26,6 +27,8 @@ export interface ProjectConfig {
   maxFileSize?: number;
   /** Import boundary rules checked by `repolens boundaries` and the boundary_violations tool. */
   boundaries?: BoundaryRule[];
+  /** MCP tools `serve` offers, expanded from the tool and group names in the file. */
+  tools?: ToolName[];
 }
 
 export interface LoadedConfig {
@@ -118,6 +121,19 @@ function readBoundaries(file: string, value: unknown): BoundaryRule[] {
   });
 }
 
+function readTools(file: string, value: unknown): ToolName[] {
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === 'string')) {
+    throw new Error(`${file}: "tools" must be an array of tool or group names`);
+  }
+  try {
+    return resolveTools(value);
+  } catch (error) {
+    throw new Error(`${file}: "tools": ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
+  }
+}
+
 /** Reads and validates a config file. Every error message starts with the file path. */
 export function readProjectConfig(file: string): ProjectConfig {
   let parsed: unknown;
@@ -155,6 +171,9 @@ export function readProjectConfig(file: string): ProjectConfig {
         break;
       case 'boundaries':
         config.boundaries = readBoundaries(file, value);
+        break;
+      case 'tools':
+        config.tools = readTools(file, value);
         break;
       default:
         throw new Error(`${file}: unknown key "${key}"`);
