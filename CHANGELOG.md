@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.28.0](https://github.com/Ardit175/repolens/compare/repolens-v0.27.0...repolens-v0.28.0) (2026-12-24)
+
+
+### Features
+
+* add serve --tools and the repolens tools command ([791b7c6](https://github.com/Ardit175/repolens/commit/791b7c695f4463dede99a6f42e859a314e57f79b))
+* choose which MCP tools are served ([c305e99](https://github.com/Ardit175/repolens/commit/c305e995ff4b6c270e384c128190848458933e01))
+* let a runtime limit which MCP tools are served ([6ad451c](https://github.com/Ardit175/repolens/commit/6ad451c79cdff3c28ed64ae4e43a912810e0b2cc))
+* read a tools selection from repolens.json ([764a7c3](https://github.com/Ardit175/repolens/commit/764a7c3b6f993ecc805f1cfd4a6af792e56c09d2))
+
 ## [0.27.0](https://github.com/Ardit175/repolens/compare/repolens-v0.26.0...repolens-v0.27.0) (2026-12-23)
 
 
