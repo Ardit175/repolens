@@ -13,7 +13,7 @@ import {
 } from './resolve.js';
 
 /** Larger than any realistic edge count; the graph stores cap results at `limit`. */
-const EDGE_LIMIT = 1_000_000;
+export const EDGE_LIMIT = 1_000_000;
 
 /** One resolver per language whose imports can be tied to files by path alone. */
 const RESOLVERS: Partial<Record<Language, ImportResolver>> = {

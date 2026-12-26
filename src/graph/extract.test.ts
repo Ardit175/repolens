@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { edgesHash, extractGraph } from './index.js';
 
-/** Compact view of edges: "kind target [module] [parent.]from@line". */
+/** Compact view of edges: "kind target [module] [[parent.]from]@line". */
 async function edges(path: string, language: Parameters<typeof extractGraph>[1], src: string) {
   const all = await extractGraph(path, language, src);
   return all.map((e) => {
     const where = e.from ? `${e.fromParent ? e.fromParent + '.' : ''}${e.from}` : '-';
     return e.kind === 'import'
       ? `import ${e.target} ${e.module}@${e.line}`
-      : `call ${e.target} ${where}@${e.line}`;
+      : `${e.kind} ${e.target} ${where}@${e.line}`;
   });
 }
 
@@ -64,6 +64,7 @@ describe('TypeScript edges', () => {
       'call Gadget outer@5',
       'call qux arrow@7',
       'call make -@8',
+      'inherit Base Svc@9',
       'call init Svc@10',
       'call go Svc.run@11',
       'call Svc Svc.make@12',
@@ -266,6 +267,7 @@ describe('Java edges', () => {
       `}`,
     ].join('\n');
     expect(await edges('Svc.java', 'java', src)).toEqual([
+      'inherit Base Svc@2',
       'call make Svc@3',
       'call init Svc.Svc@4',
       'call foo Svc.run@6',
@@ -444,6 +446,7 @@ describe('Rust edges', () => {
       'call close run@4',
       'call parse run@5',
       'call helper Circle.area@9',
+      'inherit Shape Wrapper@11',
       'call load Wrapper.show@12',
     ]);
   });
@@ -683,6 +686,7 @@ describe('Swift edges', () => {
       `actor A { func i() { j() } }`, // 9
     ].join('\n');
     expect(await edges('a.swift', 'swift', src)).toEqual([
+      'inherit Drawable Shape@1',
       'call render Shape.draw@2',
       'call post Client.send@5',
       'call h E.g@8',
@@ -899,6 +903,7 @@ describe('C++ edges', () => {
     expect(await edges('shapes.cpp', 'cpp', src)).toEqual([
       'import memory memory@1',
       'import shapes.hpp shapes.hpp@2',
+      'inherit Shape Circle@16',
       'call square Circle.area@21',
       'call scale Circle.grow@36',
       'call Circle main@49',

@@ -957,6 +957,37 @@ describe('repolens index, search and doctor with a store', () => {
     expect(err).toContain('must be at most 10');
   });
 
+  it('hierarchy prints the type as text and as JSON', async () => {
+    const { deps } = memory();
+    write('src/a.ts', 'export class Base {}\nexport class Child extends Base {}\n');
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'hierarchy', 'Base', '--direction', 'subtypes', '--depth', '2');
+    expect(out).toContain('src/a.ts:1-1  Base (class, typescript)');
+    expect(out).toContain('Child (class)  src/a.ts:2-2  same-file  at src/a.ts:2');
+    out = '';
+    await runWith(deps, 'hierarchy', 'Child', '--path', 'src/a.ts', '--limit', '5', '--json');
+    const result = JSON.parse(out) as { type: { name: string }; direction: string };
+    expect(result).toMatchObject({ type: { name: 'Child' }, direction: 'both' });
+    expect(process.exitCode).toBeUndefined();
+    out = '';
+    await runWith(deps, 'hierarchy', 'nothing');
+    expect(err).toContain('error: Symbol "nothing" is not indexed');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('hierarchy rejects a bad --direction, --depth and --limit', async () => {
+    await run('hierarchy', 'a', '--direction', 'up');
+    expect(err).toContain('must be "supertypes", "subtypes" or "both"');
+    expect(process.exitCode).toBe(1);
+    err = '';
+    await run('hierarchy', 'a', '--depth', '11');
+    expect(err).toContain('must be at most 10');
+    err = '';
+    await run('hierarchy', 'a', '--limit', '201');
+    expect(err).toContain('must be at most 200');
+  });
+
   it('brief prints the symbols, imports, importers and tests of a file', async () => {
     const { deps } = memory();
     write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
@@ -1957,7 +1988,7 @@ describe('repolens index, search and doctor with a store', () => {
     await runWith(capture, 'serve', '--tools', 'get_symbol, search_code');
     expect(seen.pop()?.tools).toEqual(['search_code', 'get_symbol']);
     await runWith(capture, 'serve', '--tools', 'all');
-    expect(seen.pop()?.tools).toHaveLength(28);
+    expect(seen.pop()?.tools).toHaveLength(29);
   });
 
   it('serve serves every tool without a selection and rejects bad --tools values', async () => {
@@ -1992,12 +2023,12 @@ describe('repolens index, search and doctor with a store', () => {
     await runWith(deps, 'tools');
     expect(out).toContain('[x] search_code');
     expect(out).toContain('[ ] call_graph');
-    expect(out).toContain('Served: 6 of 28 tools');
+    expect(out).toContain('Served: 6 of 29 tools');
     out = '';
     await runWith(deps, 'tools', 'call_graph', '--json');
     const report = JSON.parse(out) as { served: { tools: number }; total: { tools: number } };
     expect(report.served.tools).toBe(1);
-    expect(report.total.tools).toBe(28);
+    expect(report.total.tools).toBe(29);
     expect(process.exitCode).toBeUndefined();
   });
 

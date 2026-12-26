@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { chunkFile } from '../chunker/index.js';
+import { extractGraph } from '../graph/index.js';
+import type { Runtime } from '../runtime.js';
 import { chunkId } from '../store/index.js';
 import { FakeEmbeddingProvider } from '../testing.js';
 import { SOURCES, seededRuntime } from './fixtures.js';
@@ -13,13 +15,14 @@ import { TOOL_NAMES, type ToolName } from '../toolsets.js';
 import { createServer } from './server.js';
 
 let client: Client;
+let runtime: Runtime;
 
 async function connect(
   withTests = false,
   root?: string,
   tools?: readonly ToolName[],
 ): Promise<void> {
-  const runtime = await seededRuntime({ withTests });
+  runtime = await seededRuntime({ withTests });
   if (root !== undefined) runtime.root = root;
   if (tools !== undefined) runtime.tools = tools;
   const server = createServer(runtime, '1.2.3');
@@ -43,7 +46,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the twenty-eight tools with schemas', async () => {
+  it('identifies itself and advertises the twenty-nine tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -72,6 +75,7 @@ describe('repolens MCP server', () => {
       'symbol_context',
       'symbol_outline',
       'task_context',
+      'type_hierarchy',
       'unimported_files',
       'untested_changes',
       'unused_symbols',
@@ -281,6 +285,37 @@ describe('repolens MCP server', () => {
     const result = await call('symbol_context', { name: 'checksLogin', path: 'src/db.ts' });
     expect(result.isError).toBe(true);
     expect(result.text).toContain('is not indexed in src/db.ts');
+  });
+
+  it('type_hierarchy lists subtypes from a graph with inheritance', async () => {
+    const source =
+      "import { AuthService } from './auth.js';\nexport class Sso extends AuthService {}\n";
+    const chunks = await chunkFile('src/sso.ts', 'typescript', source);
+    const vectors = await runtime.embeddings.embed(chunks.map((chunk) => chunk.content));
+    await runtime.store.upsert(
+      chunks.map((chunk, i) => ({ id: chunkId(chunk), chunk, vector: vectors[i]! })),
+    );
+    const edges = await extractGraph('src/sso.ts', 'typescript', source);
+    await runtime.graph.replaceFile('src/sso.ts', 'sso', edges);
+    const { text } = await call('type_hierarchy', { name: 'AuthService', direction: 'subtypes' });
+    expect(text).toContain('Subtypes (1):');
+    expect(text).toContain('Sso (class)  src/sso.ts:2-2  imported  at src/sso.ts:2');
+  });
+
+  it('type_hierarchy lists the relatives of a type and reports bad input', async () => {
+    const found = await call('type_hierarchy', { name: 'AuthService', direction: 'subtypes' });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('AuthService (class, typescript)');
+    expect(found.text).toContain('no inheritance data');
+    const notType = await call('type_hierarchy', { name: 'openDatabase' });
+    expect(notType.isError).toBe(true);
+    expect(notType.text).toContain('is not a type');
+    expect((await call('type_hierarchy', { name: 'nothing' })).isError).toBe(true);
+    expect((await call('type_hierarchy', { name: 'AuthService', depth: 11 })).isError).toBe(true);
+    expect((await call('type_hierarchy', { name: 'AuthService', limit: 201 })).isError).toBe(true);
+    expect((await call('type_hierarchy', { name: 'AuthService', direction: 'up' })).isError).toBe(
+      true,
+    );
   });
 
   it('call_path returns the shortest call chains and reports bad input', async () => {

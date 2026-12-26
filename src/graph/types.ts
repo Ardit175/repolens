@@ -1,6 +1,6 @@
 import type { Language } from '../language.js';
 
-export type EdgeKind = 'import' | 'call';
+export type EdgeKind = 'import' | 'call' | 'inherit';
 
 /**
  * One reference found in a source file. Targets are matched by name only: repolens does not
@@ -14,13 +14,17 @@ export interface GraphEdge {
   /**
    * Imports: the imported name (`readFile`, or `*` for a whole-module import).
    * Calls: the called function or method name, without the receiver (`foo` for `a.b.foo()`).
+   * Inherits: the simple name of the base type (`Base` for `extends ns.Base<T>`).
    */
   target: string;
   /** Imports only: the module specifier as written, for example `./util.js` or `os.path`. */
   module?: string;
-  /** Calls only: name of the symbol that contains the call. Absent for top-level code. */
+  /**
+   * Calls: name of the symbol that contains the call, absent for top-level code.
+   * Inherits: name of the type that extends or implements `target`, always set.
+   */
   from?: string;
-  /** Calls only: name of the class or type that contains `from`, when there is one. */
+  /** Name of the class or type that contains `from`, when there is one. */
   fromParent?: string;
   /** 1-based line of the reference. */
   line: number;

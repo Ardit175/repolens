@@ -68,6 +68,20 @@ export function runGraphStoreContract(name: string, makeStore: () => Promise<Gra
       expect(await store.findEdges({ target: 'missing' })).toEqual([]);
     });
 
+    it('stores inherit edges and finds them by base or subtype', async () => {
+      const inherit = makeEdge('a.ts', {
+        kind: 'inherit',
+        target: 'Base',
+        from: 'Impl',
+        fromParent: 'Outer',
+        line: 2,
+      });
+      const call = makeEdge('a.ts', { target: 'Base', from: 'main', line: 5 });
+      await store.replaceFile('a.ts', 'ha', [inherit, call]);
+      expect(await store.findEdges({ kind: 'inherit', target: 'Base' })).toEqual([inherit]);
+      expect(await store.findEdges({ kind: 'inherit', from: 'Impl' })).toEqual([inherit]);
+    });
+
     it('finds the edges of several callers at once', async () => {
       await store.replaceFile('a.ts', 'ha', [
         makeEdge('a.ts', { from: 'main', line: 3 }),
