@@ -116,8 +116,10 @@ export async function resolveDefinition(
   store: VectorStore,
   query: { name: string; parent?: string },
   filePath: string | undefined,
+  /** Only symbols of these kinds count, for callers that need a type rather than any symbol. */
+  kinds?: ReadonlySet<SymbolKind>,
 ): Promise<{ chunk: Chunk; overloads: number }> {
-  const found = (
+  const named = (
     await store.findChunks({
       name: query.name,
       ...(query.parent === undefined ? {} : { parent: query.parent }),
@@ -125,7 +127,13 @@ export async function resolveDefinition(
       limit: FIND_LIMIT,
     })
   ).filter((chunk) => chunk.kind !== 'file');
+  const found = kinds === undefined ? named : named.filter((chunk) => kinds.has(chunk.kind));
   const requested = query.parent === undefined ? query.name : `${query.parent}.${query.name}`;
+  if (found.length === 0 && named.length > 0) {
+    throw new SymbolNotFoundError(
+      `Symbol "${requested}" is not a type; it is indexed as a ${named[0]!.kind}. Use search_code to find the right name.`,
+    );
+  }
   if (found.length === 0) {
     throw new SymbolNotFoundError(
       `Symbol "${requested}" is not indexed${filePath === undefined ? '' : ` in ${filePath}`}. Use search_code to find the right name.`,
