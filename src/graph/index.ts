@@ -6,6 +6,7 @@ import { extractCEdges } from './c.js';
 import { extractCppEdges } from './cpp.js';
 import { extractCSharpEdges } from './csharp.js';
 import { extractGoEdges } from './go.js';
+import { extractInheritance } from './inherit.js';
 import { extractJavaEdges } from './java.js';
 import { extractKotlinEdges } from './kotlin.js';
 import { extractPhpEdges } from './php.js';
@@ -43,7 +44,7 @@ const ADAPTERS: Partial<Record<Language, Adapter>> = {
   cpp: { grammar: 'cpp', extract: extractCppEdges },
 };
 
-/** Extracts imports and calls from a source file. Unsupported languages have no edges. */
+/** Extracts imports, calls and inheritance from a source file. Unsupported languages have no edges. */
 export async function extractGraph(
   path: string,
   language: Language | undefined,
@@ -54,7 +55,12 @@ export async function extractGraph(
   const tree = await parse(adapter.grammar, source);
   try {
     // The adapters share one grammar across several languages, so the caller's language wins.
-    return adapter.extract(tree.rootNode, path).map((edge) => ({ ...edge, language }));
+    const edges = [
+      ...adapter.extract(tree.rootNode, path),
+      ...extractInheritance(tree.rootNode, path, language),
+    ];
+    // The sort is stable, so the edges of each kind keep their order within a line.
+    return edges.map((edge) => ({ ...edge, language })).sort((a, b) => a.line - b.line);
   } finally {
     tree.delete();
   }

@@ -30,6 +30,11 @@ export class EdgeCollector {
     this.add('call', target, at, scope);
   }
 
+  /** `scope.from` is the type that extends or implements `target`. */
+  addInherit(target: string, at: Node, scope: Scope & { from: string }): void {
+    this.add('inherit', target, at, scope);
+  }
+
   private add(
     kind: EdgeKind,
     target: string,
