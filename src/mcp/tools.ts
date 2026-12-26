@@ -186,10 +186,10 @@ function describeReference(edge: GraphEdge): string {
     return `${edge.path}:${edge.line}  import from "${edge.module ?? ''}"`;
   const parent = edge.fromParent === undefined ? '' : `${edge.fromParent}.`;
   const where = edge.from === undefined ? 'top level' : `${parent}${edge.from}`;
-  return `${edge.path}:${edge.line}  call in ${where}`;
+  return `${edge.path}:${edge.line}  ${edge.kind === 'inherit' ? 'base type of' : 'call in'} ${where}`;
 }
 
-/** Every import of and call to `name` in the symbol graph, ordered by path then line. */
+/** Every import of, call to and subtype of `name` in the symbol graph, ordered by path then line. */
 export async function findReferences(
   runtime: Runtime,
   input: FindReferencesInput,

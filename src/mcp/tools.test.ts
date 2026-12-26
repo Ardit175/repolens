@@ -102,6 +102,24 @@ describe('getSymbol', () => {
   });
 });
 
+describe('findReferences', () => {
+  it('lists a subtype as the base type of it', async () => {
+    const runtime = await seededRuntime();
+    await runtime.graph.replaceFile('src/admin.ts', 'h', [
+      {
+        path: 'src/admin.ts',
+        language: 'typescript',
+        kind: 'inherit',
+        target: 'AuthService',
+        from: 'AdminService',
+        line: 2,
+      },
+    ]);
+    const text = await findReferences(runtime, { name: 'AuthService' });
+    expect(text).toContain('src/admin.ts:2  base type of AdminService');
+  });
+});
+
 describe('callPath', () => {
   it('shows the calls that lead from one symbol to another', async () => {
     const text = await callPath(runtime, { from: 'AuthService.logout', to: 'openDatabase' });
