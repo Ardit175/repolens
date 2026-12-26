@@ -338,3 +338,9 @@ One entry per scheduled run, newest last.
 - Next: merge the release PR for M20, then plan a new milestone. The M3 smoke test and the M7 items are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN); the proxy still answered 403 for Azure today.
 - Design decision: all tools stay on by default and a project opts into fewer. A smaller default would save context for everyone, but existing users would lose tools after an update without knowing why. The `repolens tools` command shows the cost instead, so the choice is made with numbers.
 - LinkedIn: repolens can now serve only the tools a project needs, because every tool an AI assistant can see takes up part of its working memory.
+
+## 2026-12-26 M21 Type hierarchy
+- Built: the symbol graph now records which types extend or implement which (TS/JS, Python, C#, Java, Kotlin, Scala, Swift, PHP, Ruby, Rust, C++), and the `type_hierarchy` MCP tool and `repolens hierarchy <name>` list a type's supertypes and subtypes several levels deep. `find_references` lists subtypes too. An index built by an older version needs one `repolens index` run; only the graph is rewritten, nothing is embedded again.
+- Next: M21 method implementations (which methods implement `Shape.area`), then subtypes in change impact. The Azure smoke test and the M7 items are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN); the proxy still answered 403 for Azure today.
+- Design decision: the graph stores only the base type's name as written, and works out which `Base` is meant when the question is asked, using the imports of the file. Storing the resolved file would be faster to read, but moving one file would leave wrong links in files that did not change. Reading all inheritance edges once per question keeps it fast enough.
+- LinkedIn: repolens can now tell an AI assistant every class that implements an interface before it changes that interface, across eleven languages.

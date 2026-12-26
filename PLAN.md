@@ -160,3 +160,8 @@ Answer:
 
 ### M20 Lean server
 - [x] Tool selection: `repolens serve --tools <names>` and a `tools` key in `repolens.json` serve only the named MCP tools or groups (`core`, `context`, `graph`, `review`, `audit`, `history`, `all`), per project with `--project`; `repolens tools [names] [--json]` lists every tool by group with its definition size and the estimated token cost of a selection. All 28 definitions are about 7,400 tokens, `core,review` about 2,200. M20 is complete
+
+### M21 Type relationships
+- [x] Type hierarchy: the symbol graph records inheritance (`inherit` edges: extends, implements, mixins, traits, Rust `impl Trait for Type`, Swift extensions) for every supported language that has it, and the `type_hierarchy` MCP tool and `repolens hierarchy <name> [--path] [--direction] [--depth] [--limit] [--json]` list what a type extends or implements and what extends or implements it, up to 10 levels, each tied to its definition through the file's imports. `find_references` lists subtypes too. Not recorded because the bundled grammars cannot parse them: C# primary-constructor classes with a base, Kotlin `fun interface` and annotated supertypes, C++ classes with an export macro. Go interfaces are satisfied implicitly, so Go has no edges
+- [ ] Method implementations: from an interface or base method (`Shape.area`), list the methods in subtypes that implement or override it, and the base methods a method overrides
+- [ ] Subtypes in change impact: `change_impact`, `file_brief` and `review_summary` count the files whose types extend or implement a changed type, so a changed interface shows its implementers even without a call
