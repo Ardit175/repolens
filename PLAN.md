@@ -32,6 +32,7 @@ Answer:
 - [x] Release workflow (release-please); cut v0.1.0 by merging its release PR when M1 is released
 - [x] docker-compose.yml for Qdrant
 - [x] Benchmark script (`repolens bench`, docs/benchmarks.md). The MCP contract test exists in src/mcp/server.test.ts and src/mcp/stdio.test.ts; fixture repos exist in test/fixtures
+- [x] Fix: the PR title check failed to start on every PR (`startup_failure`), so titles were not checked. It is now one shell step on `pull_request` with no third-party action
 - [x] Dependency vulnerability scan: CI, the weekly Security workflow and `npm run check` run `npm audit --omit=dev --audit-level=high`
 
 ### M1 Scaffold
