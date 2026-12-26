@@ -5,7 +5,7 @@ import { describeTools, formatToolReport } from './describe.js';
 describe('describeTools', () => {
   it('measures every tool and serves all of them by default', async () => {
     const { tools, served, total } = await describeTools('1.0.0');
-    expect(tools).toHaveLength(28);
+    expect(tools).toHaveLength(29);
     expect(tools.every((tool) => tool.served && tool.chars > 100)).toBe(true);
     expect(served).toEqual(total);
     expect(total.chars).toBe(tools.reduce((sum, tool) => sum + tool.chars, 0));
@@ -30,6 +30,6 @@ describe('describeTools', () => {
     expect(lines[0]).toBe('core');
     expect(lines[1]).toMatch(/^ {2}\[ \] search_code +\d+ chars$/);
     expect(lines[2]).toMatch(/^ {2}\[x\] get_symbol +\d+ chars$/);
-    expect(lines.at(-1)).toMatch(/^Served: 1 of 28 tools, \d+ of \d+ characters/);
+    expect(lines.at(-1)).toMatch(/^Served: 1 of 29 tools, \d+ of \d+ characters/);
   });
 });

@@ -30,6 +30,15 @@ import {
   MAX_CALL_PATH_LIMIT,
 } from './callpath.js';
 import {
+  DEFAULT_HIERARCHY_DEPTH,
+  DEFAULT_HIERARCHY_LIMIT,
+  formatTypeHierarchy,
+  getTypeHierarchy,
+  MAX_HIERARCHY_DEPTH,
+  MAX_HIERARCHY_LIMIT,
+  type HierarchyDirection,
+} from './hierarchy.js';
+import {
   DEFAULT_CONTEXT_LIMIT,
   formatSymbolContext,
   getSymbolContext,
@@ -237,6 +246,13 @@ function parseDirection(value: string): DependencyDirection {
   return value;
 }
 
+function parseHierarchyDirection(value: string): HierarchyDirection {
+  if (value !== 'supertypes' && value !== 'subtypes' && value !== 'both') {
+    throw new InvalidArgumentError('must be "supertypes", "subtypes" or "both".');
+  }
+  return value;
+}
+
 function parseDepsDepth(value: string): number {
   const depth = parsePositiveInt(value);
   if (depth > MAX_DEPS_DEPTH) {
@@ -262,6 +278,8 @@ const parseUntestedLimit = parseLimitUpTo(MAX_UNTESTED_LIMIT);
 const parseContextLimit = parseLimitUpTo(MAX_CONTEXT_LIMIT);
 const parseCallPathDepth = parseLimitUpTo(MAX_CALL_PATH_DEPTH);
 const parseCallPathLimit = parseLimitUpTo(MAX_CALL_PATH_LIMIT);
+const parseHierarchyDepth = parseLimitUpTo(MAX_HIERARCHY_DEPTH);
+const parseHierarchyLimit = parseLimitUpTo(MAX_HIERARCHY_LIMIT);
 const parseBriefLimit = parseLimitUpTo(MAX_BRIEF_LIMIT);
 const parseTaskFiles = parseLimitUpTo(MAX_TASK_FILES);
 
@@ -1131,6 +1149,61 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
           limit: options.limit,
         });
         io.out((options.json ? JSON.stringify(result, null, 2) : formatCallPaths(result)) + '\n');
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('hierarchy')
+      .description('Show what a type extends or implements and what extends or implements it')
+      .argument('<name>', 'type name, or Parent.name for a nested type')
+      .option('--path <file>', 'only the definition in this file')
+      .option(
+        '--direction <direction>',
+        'supertypes, subtypes or both',
+        parseHierarchyDirection,
+        'both',
+      )
+      .option(
+        '--depth <n>',
+        `inheritance levels to follow, 1 to ${MAX_HIERARCHY_DEPTH}`,
+        parseHierarchyDepth,
+        DEFAULT_HIERARCHY_DEPTH,
+      )
+      .option(
+        '--limit <n>',
+        `how many entries to list per direction, 1 to ${MAX_HIERARCHY_LIMIT}`,
+        parseHierarchyLimit,
+        DEFAULT_HIERARCHY_LIMIT,
+      )
+      .option('--json', 'print the hierarchy as JSON'),
+  ).action(
+    async (
+      name: string,
+      options: {
+        path?: string;
+        direction: HierarchyDirection;
+        depth: number;
+        limit: number;
+        json?: boolean;
+        index?: string;
+      },
+    ) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const result = await getTypeHierarchy(store, graph, {
+          name,
+          ...(options.path === undefined ? {} : { path: options.path }),
+          direction: options.direction,
+          depth: options.depth,
+          limit: options.limit,
+        });
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatTypeHierarchy(result)) + '\n',
+        );
       } catch (error) {
         fail(io, error);
       }

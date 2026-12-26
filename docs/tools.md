@@ -1,6 +1,6 @@
 # MCP tools
 
-`repolens serve` registers twenty-eight read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else. `serve --tools` or `tools` in `repolens.json` limits which ones are served (see [choosing tools](configuration.md#choosing-tools)).
+`repolens serve` registers twenty-nine read-only tools. All of them return text. A missing symbol or file comes back as an MCP error result (not a protocol error), so the model can read the message and try something else. `serve --tools` or `tools` in `repolens.json` limits which ones are served (see [choosing tools](configuration.md#choosing-tools)).
 
 | Tool                  | Arguments                                                                                                                                                                                                                | Returns                                                                                                                                                   |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -8,7 +8,7 @@
 | `get_symbol`          | `name` (`Class.method` works); optional `path`                                                                                                                                                                           | Full code of each matching function, method, class or type                                                                                                |
 | `list_files`          | optional `path` prefix, `limit` (default 200, max 1000)                                                                                                                                                                  | Indexed files                                                                                                                                             |
 | `file_context`        | `path`                                                                                                                                                                                                                   | An outline of the file's symbols, then their code                                                                                                         |
-| `find_references`     | `name`; optional `limit` (1-200, default 50)                                                                                                                                                                             | Every import of and call to the name, with file, line and calling symbol                                                                                  |
+| `find_references`     | `name`; optional `limit` (1-200, default 50)                                                                                                                                                                             | Every import of, call to and subtype (`base type of X`) of the name, with file, line and calling symbol                                                   |
 | `call_graph`          | `name`; optional `direction` (`callers` or `callees`), `depth` (1-5, default 2)                                                                                                                                          | An indented tree of callers or callees, with a cycle guard                                                                                                |
 | `file_dependencies`   | `path`; optional `direction` (`imports`, `importers` or `both`, default `both`), `depth` (1-5, default 1)                                                                                                                | The files it imports and the files that import it, each with line and module; its unresolved imports                                                      |
 | `change_impact`       | `path`; optional `symbol`, `depth` (1-5, default 1)                                                                                                                                                                      | The files that import it and the files that call its symbols, grouped as direct, transitive or name-only                                                  |
@@ -27,6 +27,7 @@
 | `symbol_context`      | `name` (or `Class.method`); optional `path`, `depth` (1-5, default 3), `limit` (1-50, default 20)                                                                                                                        | One symbol's code with what it calls, who calls it and which tests call it, in one call                                                                   |
 | `file_brief`          | `path`; optional `depth` (1-5, default 3), `limit` (1-50, default 20)                                                                                                                                                    | One file's symbols with how many files use each, its imports, its importers and the tests to run, in one call                                             |
 | `call_path`           | `from` (or `Class.method`), `to`; optional `path`, `maxDepth` (1-8, default 5), `limit` (1-10, default 3)                                                                                                                | The shortest chains of calls from one symbol to another, with the call site of every step, in one call                                                    |
+| `type_hierarchy`      | `name` (or `Parent.name`); optional `path`, `direction` (`supertypes`, `subtypes` or `both`, default `both`), `depth` (1-10, default 3), `limit` (1-200, default 50)                                                     | What the type extends or implements and what extends or implements it                                                                                     |
 | `task_context`        | `query`; optional `path`, `language`, `mode` (`hybrid` or `semantic`), `files` (1-20, default 5), `depth` (1-5, default 3), `include_tests`                                                                              | The best matching files with the symbols that matched in each, how those files import each other and the tests to run, in one call                        |
 | `similar_code`        | `path`; optional `symbol`, `scope`, `language`, `include_same_file`, `limit` (1-50, default 10), `min_score` (0-1, default 0.8)                                                                                          | Code elsewhere in the index that is close in meaning to a file or one of its symbols, with scores                                                         |
 | `duplicate_code`      | optional `path` prefix, `language`, `include_tests`, `min_score` (0-1, default 0.95), `limit` (1-50, default 20)                                                                                                         | Groups of near-duplicate chunks across the index, with the best and weakest score of each group                                                           |
@@ -383,6 +384,33 @@ Rules:
 - Calls are matched by name only. Symbols that share a name are one node, so a path may pass through a different symbol than the one meant. The search follows at most 5000 names; the text says when it stopped early and the paths may not be the shortest.
 
 The same output is available from the terminal with `repolens callpath <from> <to> [--path <file>] [--max-depth <n>] [--limit <n>] [--json] [--index <name>]`. It exits 0 when no path is found.
+
+## type_hierarchy
+
+Answers "what does this type extend or implement, and what extends or implements it?" for a class, interface, type or enum. Use it before changing a base class or an interface.
+
+Arguments are `name` (a plain name, or `Parent.name` for a nested type), `path` (only the definition in that file), `direction` (`supertypes`, `subtypes` or `both`, default `both`), `depth` (inheritance levels, 1 to 10, default 3) and `limit` (entries per direction, 1 to 200, default 50). An out-of-range value returns an error result.
+
+Output, one line per related type with its definition, how it was linked and where the relation is written:
+
+```
+src/shapes.ts:3-9  Shape (interface, typescript)
+Supertypes (1):
+  Named (interface)  src/named.ts:1-3  imported  at src/shapes.ts:3
+Subtypes (2):
+  Circle (class)  src/circle.ts:4-20  imported  at src/circle.ts:4
+  Disc (class)  src/disc.ts:1-8  imported  at src/disc.ts:1  (depth 2 via Circle)
+```
+
+Rules:
+
+- A name that is not indexed, or is only a function or method, returns an error. A type defined in more than one file returns an error that lists up to 10 places and asks for `path`.
+- A type name is tied to the definition in the same file (`same-file`), else one reached through up to 3 levels of imports, so barrel files work (`imported`), else every definition with that name (`name-only`). A base type with no definition in the index, such as a library type, is listed as `external` and not followed.
+- Each type is listed once, at its smallest depth, so diamonds and cycles are safe.
+- Renamed imports (`import { A as B }`) show as `external`.
+- An index with no inheritance data says so instead of listing nothing. An index built by an older version needs `repolens index` again.
+
+The same output is available from the terminal with `repolens hierarchy <name> [--path <file>] [--direction <direction>] [--depth <n>] [--limit <n>] [--json] [--index <name>]`.
 
 ## task_context
 

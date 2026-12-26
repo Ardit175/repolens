@@ -81,7 +81,7 @@ describe('serveHttp', () => {
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
     const client = await connect(url);
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
-    expect((await client.listTools()).tools).toHaveLength(28);
+    expect((await client.listTools()).tools).toHaveLength(29);
     expect((await client.listPrompts()).prompts).toHaveLength(3);
     const found = await client.callTool({ name: 'get_symbol', arguments: { name: 'login' } });
     expect(JSON.stringify(found.content)).toContain('password.length');
@@ -161,7 +161,7 @@ describe('serveHttp', () => {
       expect(reply.body).not.toContain(TOKEN);
     }
     const client = await connect(url, TOKEN);
-    expect((await client.listTools()).tools).toHaveLength(28);
+    expect((await client.listTools()).tools).toHaveLength(29);
   });
 
   it('refuses to listen beyond loopback without a token', async () => {

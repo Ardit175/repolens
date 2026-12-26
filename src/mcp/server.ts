@@ -10,6 +10,12 @@ import {
   MAX_CALL_PATH_DEPTH,
   MAX_CALL_PATH_LIMIT,
 } from '../callpath.js';
+import {
+  DEFAULT_HIERARCHY_DEPTH,
+  DEFAULT_HIERARCHY_LIMIT,
+  MAX_HIERARCHY_DEPTH,
+  MAX_HIERARCHY_LIMIT,
+} from '../hierarchy.js';
 import { DEFAULT_CONTEXT_LIMIT, MAX_CONTEXT_LIMIT } from '../context.js';
 import { MAX_DEPS_DEPTH } from '../deps.js';
 import { DEFAULT_MIN_COUPLING, DEFAULT_MIN_TOGETHER, MAX_COCHANGE_LIMIT } from '../cochange.js';
@@ -57,6 +63,7 @@ import {
   symbolOutline,
   taskContext,
   ToolError,
+  typeHierarchy,
   boundaryViolations,
   unimportedFiles,
   unusedSymbols,
@@ -146,7 +153,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     'find_references',
     {
       description:
-        'Lists every import of and call to a name, with file, line and the calling symbol. Matches by name only, not by type.',
+        'Lists every import of, call to and subtype of a name, with file, line and the calling symbol (a subtype reads "base type of X"). Matches by name only, not by type.',
       inputSchema: {
         name: z.string().min(1).describe('Function, method or class name, e.g. "login"'),
         limit: z
@@ -797,6 +804,51 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => callPath(runtime, input)),
+  );
+
+  registerTool(
+    'type_hierarchy',
+    {
+      description:
+        'Shows what a class, interface, type or enum extends or implements, and what extends or implements it, several levels deep, each with its file, lines and where the relation is written. Use it before changing a base class or interface to find every implementation in one call. Pass "Parent.name" or a path when the type is defined in several places. Base types that are not indexed (library types) are listed as external. Types are matched by name, narrowed by imports, so a name-only link may be another type with that name.',
+      inputSchema: {
+        name: z
+          .string()
+          .min(1)
+          .describe('Type name, e.g. "Shape", or "Outer.Inner" for a nested type'),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            'Only the definition in this file, e.g. "src/shapes.ts"; needed when the type is defined in several files',
+          ),
+        direction: z
+          .enum(['supertypes', 'subtypes', 'both'])
+          .optional()
+          .describe('What to list, default "both"'),
+        depth: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_HIERARCHY_DEPTH)
+          .optional()
+          .describe(
+            `Inheritance levels to follow, 1-${MAX_HIERARCHY_DEPTH}, default ${DEFAULT_HIERARCHY_DEPTH}`,
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_HIERARCHY_LIMIT)
+          .optional()
+          .describe(
+            `Maximum entries per direction, 1-${MAX_HIERARCHY_LIMIT}, default ${DEFAULT_HIERARCHY_LIMIT}`,
+          ),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => typeHierarchy(runtime, input)),
   );
 
   registerTool(

@@ -30,6 +30,7 @@ import {
   SymbolNotFoundError,
 } from '../context.js';
 import { formatCallPaths, getCallPaths } from '../callpath.js';
+import { formatTypeHierarchy, getTypeHierarchy, type HierarchyDirection } from '../hierarchy.js';
 import { formatCoChangePairs, getCoChangePairs } from '../cochange.js';
 import { formatChangedSymbols, getChangedSymbols, workingTreeReader } from '../changes.js';
 import { formatReviewSummary, getReviewSummary } from '../review.js';
@@ -431,6 +432,37 @@ export async function callPath(runtime: Runtime, input: CallPathToolInput): Prom
       ...(input.limit === undefined ? {} : { limit: input.limit }),
     });
     return formatCallPaths(result);
+  } catch (error) {
+    if (
+      error instanceof SymbolNotFoundError ||
+      error instanceof AmbiguousSymbolError ||
+      error instanceof RangeError
+    ) {
+      throw new ToolError(error.message);
+    }
+    throw error;
+  }
+}
+
+export interface TypeHierarchyInput {
+  name: string;
+  path?: string | undefined;
+  direction?: HierarchyDirection | undefined;
+  depth?: number | undefined;
+  limit?: number | undefined;
+}
+
+/** What a type extends or implements, and what extends or implements it. */
+export async function typeHierarchy(runtime: Runtime, input: TypeHierarchyInput): Promise<string> {
+  try {
+    const result = await getTypeHierarchy(runtime.store, runtime.graph, {
+      name: input.name,
+      ...(input.path === undefined ? {} : { path: input.path }),
+      ...(input.direction === undefined ? {} : { direction: input.direction }),
+      ...(input.depth === undefined ? {} : { depth: input.depth }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    });
+    return formatTypeHierarchy(result);
   } catch (error) {
     if (
       error instanceof SymbolNotFoundError ||

@@ -21,7 +21,7 @@ describe('repolens serve over stdio', () => {
     try {
       await client.connect(transport);
       const { tools } = await client.listTools();
-      expect(tools).toHaveLength(28);
+      expect(tools).toHaveLength(29);
       const result = await client.callTool({ name: 'list_files', arguments: {} });
       expect(result.isError).toBe(true);
       const { prompts } = await client.listPrompts();
@@ -91,7 +91,7 @@ describe('repolens serve --http', () => {
           requestInit: { headers: { authorization: 'Bearer process-test-token' } },
         }),
       );
-      expect((await client.listTools()).tools).toHaveLength(28);
+      expect((await client.listTools()).tools).toHaveLength(29);
       // The store is unreachable, so the tool fails cleanly over HTTP too.
       const result = await client.callTool({ name: 'list_files', arguments: {} });
       expect(result.isError).toBe(true);

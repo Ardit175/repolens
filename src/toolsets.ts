@@ -9,7 +9,14 @@ export const TOOL_GROUPS = {
     'index_status',
   ],
   context: ['task_context', 'file_brief', 'symbol_context'],
-  graph: ['find_references', 'call_graph', 'call_path', 'file_dependencies', 'change_impact'],
+  graph: [
+    'find_references',
+    'call_graph',
+    'call_path',
+    'type_hierarchy',
+    'file_dependencies',
+    'change_impact',
+  ],
   review: ['changed_symbols', 'review_summary', 'untested_changes', 'affected_tests'],
   audit: [
     'unused_symbols',
