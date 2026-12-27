@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.29.0](https://github.com/Ardit175/repolens/compare/repolens-v0.28.0...repolens-v0.29.0) (2026-12-27)
+
+
+### Features
+
+* add the method_implementations tool and repolens implementations command ([813b9c5](https://github.com/Ardit175/repolens/commit/813b9c596f2f3020d53a888486db3ef8caaaa1e6))
+* add the type_hierarchy tool and repolens hierarchy command ([e5b2634](https://github.com/Ardit175/repolens/commit/e5b2634417c8e81f73e39b3ba04b606e7e72dc0c))
+* add type hierarchy from inheritance edges ([cff081b](https://github.com/Ardit175/repolens/commit/cff081b241dc7ffd6d81bfabdcc910ecef55fdf4))
+* count subtypes in file briefs and review summaries ([fe363d8](https://github.com/Ardit175/repolens/commit/fe363d8db084a62a1ccffc987df6c6a97347b0a0))
+* find the implementations and overrides of a method ([0406ad7](https://github.com/Ardit175/repolens/commit/0406ad7a6232628cf19f7cc333785784d1043b14))
+* list method implementations and count subtypes in change impact ([ea4eb42](https://github.com/Ardit175/repolens/commit/ea4eb42058dd85500dc04ce29bb5e4e2ddd9afc0))
+* list subtypes in change impact and pick test fakes ([7841884](https://github.com/Ardit175/repolens/commit/7841884b376e8a9c741e19d2b45ab29f5c2ad98c))
+* list subtypes in find_references ([572af82](https://github.com/Ardit175/repolens/commit/572af826860a0263080731b28e7b9dad7f31db26))
+* record inheritance edges in the symbol graph ([0aa4fce](https://github.com/Ardit175/repolens/commit/0aa4fcec42d8892b8bab715de167bb1cbe075446))
+* resolve type hierarchies from inheritance edges ([b3eb3a7](https://github.com/Ardit175/repolens/commit/b3eb3a73f3c4248a348ba4e2197b817453e8e513))
+
+
+### Bug Fixes
+
+* make the PR title check start again ([415c9e0](https://github.com/Ardit175/repolens/commit/415c9e0571d3c4783b9666b06cf7553268321741))
+* make the PR title check start again ([edcd6b2](https://github.com/Ardit175/repolens/commit/edcd6b279b93f8644e5bb872d75299477469ae84))
+
 ## [0.28.0](https://github.com/Ardit175/repolens/compare/repolens-v0.27.0...repolens-v0.28.0) (2026-12-24)
 
 
