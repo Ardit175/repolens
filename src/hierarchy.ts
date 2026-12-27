@@ -75,7 +75,7 @@ export const MAX_HIERARCHY_LIMIT = 200;
 const IMPORT_LEVELS = 3;
 const FIND_LIMIT = 1000;
 export const TYPE_KINDS: ReadonlySet<SymbolKind> = new Set(['class', 'interface', 'type', 'enum']);
-export const HIERARCHY_LINK_RANK: Record<HierarchyLink, number> = {
+const LINK_RANK: Record<HierarchyLink, number> = {
   'same-file': 0,
   imported: 1,
   'name-only': 2,
@@ -268,7 +268,7 @@ async function subtypeSteps(
 function compareEntries(a: HierarchyEntry, b: HierarchyEntry): number {
   return (
     a.depth - b.depth ||
-    HIERARCHY_LINK_RANK[a.link] - HIERARCHY_LINK_RANK[b.link] ||
+    LINK_RANK[a.link] - LINK_RANK[b.link] ||
     compare(a.path ?? a.at.path, b.path ?? b.at.path) ||
     (a.startLine ?? a.at.line) - (b.startLine ?? b.at.line) ||
     compare(qualify(a), qualify(b)) ||
@@ -412,7 +412,7 @@ export async function getTypeHierarchy(
 
 const HIERARCHY_NOTE =
   'Types are matched by name, so name-only links may be another type with that name, and renamed imports (`import { A as B }`) show as external.';
-const NO_INHERITANCE_NOTE =
+export const NO_INHERITANCE_NOTE =
   'The index has no inheritance data, so relatives of this type cannot be listed. If it was built by an older version, run `repolens index` again.';
 
 function describeEntry(entry: HierarchyEntry): string {
