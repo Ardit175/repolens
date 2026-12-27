@@ -74,20 +74,23 @@ export const MAX_HIERARCHY_LIMIT = 200;
 /** Import levels searched for a type name, enough to pass through barrel re-exports. */
 const IMPORT_LEVELS = 3;
 const FIND_LIMIT = 1000;
-const TYPE_KINDS: ReadonlySet<SymbolKind> = new Set(['class', 'interface', 'type', 'enum']);
-const LINK_RANK: Record<HierarchyLink, number> = {
+export const TYPE_KINDS: ReadonlySet<SymbolKind> = new Set(['class', 'interface', 'type', 'enum']);
+export const HIERARCHY_LINK_RANK: Record<HierarchyLink, number> = {
   'same-file': 0,
   imported: 1,
   'name-only': 2,
   external: 3,
 };
 
+/** What it takes to recognise a type. `base` marks one that was removed from the index. */
+export type TypeRef = Pick<Chunk, 'path' | 'name' | 'parent' | 'startLine'> & { base?: true };
+
 interface Resolution {
   link: HierarchyLink;
   definitions: Chunk[];
 }
 
-type Resolve = (typeName: string, fromPath: string, except?: Chunk) => Promise<Resolution>;
+type Resolve = (typeName: string, fromPath: string, except?: TypeRef) => Promise<Resolution>;
 
 /** One relative found by a single step, before duplicates are dropped. */
 interface Step {
@@ -97,9 +100,9 @@ interface Step {
   chunk?: Chunk;
 }
 
-type Expand = (type: Chunk) => Promise<Step[]>;
+type Expand = (type: TypeRef) => Promise<Step[]>;
 
-function identity(chunk: Chunk): string {
+function identity(chunk: TypeRef): string {
   return `${chunk.path}:${qualify(chunk)}:${chunk.startLine}`;
 }
 
@@ -199,7 +202,7 @@ function groupBy(edges: GraphEdge[], key: (edge: GraphEdge) => string | undefine
 async function supertypeSteps(
   resolve: Resolve,
   byFrom: Map<string, GraphEdge[]>,
-  type: Chunk,
+  type: TypeRef,
 ): Promise<Step[]> {
   const steps: Step[] = [];
   for (const edge of byFrom.get(type.name) ?? []) {
@@ -227,12 +230,14 @@ async function supertypeSteps(
 async function subtypeSteps(
   resolve: Resolve,
   byTarget: Map<string, GraphEdge[]>,
-  type: Chunk,
+  type: TypeRef,
 ): Promise<Step[]> {
   const steps: Step[] = [];
   const wanted = identity(type);
   const linkTo = async (edge: GraphEdge, subtype?: Chunk): Promise<HierarchyLink | undefined> => {
     const base = await resolve(edge.target, edge.path, subtype);
+    // A removed type has no definition left, so its subtypes are the ones whose base is now missing.
+    if (type.base === true) return base.definitions.length === 0 ? 'name-only' : undefined;
     return base.definitions.some((chunk) => identity(chunk) === wanted) ? base.link : undefined;
   };
   for (const edge of byTarget.get(type.name) ?? []) {
@@ -263,7 +268,7 @@ async function subtypeSteps(
 function compareEntries(a: HierarchyEntry, b: HierarchyEntry): number {
   return (
     a.depth - b.depth ||
-    LINK_RANK[a.link] - LINK_RANK[b.link] ||
+    HIERARCHY_LINK_RANK[a.link] - HIERARCHY_LINK_RANK[b.link] ||
     compare(a.path ?? a.at.path, b.path ?? b.at.path) ||
     (a.startLine ?? a.at.line) - (b.startLine ?? b.at.line) ||
     compare(qualify(a), qualify(b)) ||
@@ -277,7 +282,7 @@ function compareEntries(a: HierarchyEntry, b: HierarchyEntry): number {
  * Breadth first over one direction, by definition rather than name. Each type is listed once, at
  * its smallest depth and by its strongest link, which also ends cycles.
  */
-async function walk(start: Chunk, maxDepth: number, expand: Expand): Promise<HierarchyEntry[]> {
+async function walk(start: TypeRef, maxDepth: number, expand: Expand): Promise<HierarchyEntry[]> {
   const entries: HierarchyEntry[] = [];
   const seen = new Set([identity(start)]);
   let frontier = [start];
@@ -298,6 +303,62 @@ async function walk(start: Chunk, maxDepth: number, expand: Expand): Promise<Hie
     }
   }
   return entries;
+}
+
+/** The inheritance side of the graph, read once and walked from any type. */
+export interface TypeRelations {
+  /** False when the graph has no inherit edges at all, so empty lists mean nothing. */
+  indexed: boolean;
+  supertypes(type: TypeRef, depth: number): Promise<HierarchyEntry[]>;
+  subtypes(type: TypeRef, depth: number): Promise<HierarchyEntry[]>;
+}
+
+/** Reads all inherit edges, for callers that follow them more than one level or both ways. */
+export async function loadTypeRelations(
+  store: VectorStore,
+  graph: GraphStore,
+  links?: FileLinks,
+): Promise<TypeRelations> {
+  const edges = await graph.findEdges({ kind: 'inherit', limit: EDGE_LIMIT });
+  if (edges.length === 0) {
+    return {
+      indexed: false,
+      supertypes: () => Promise.resolve([]),
+      subtypes: () => Promise.resolve([]),
+    };
+  }
+  const resolve = createResolver(store, links ?? (await loadFileLinks(store, graph)));
+  const byFrom = groupBy(edges, (edge) => edge.from);
+  const byTarget = groupBy(edges, (edge) => edge.target);
+  return {
+    indexed: true,
+    supertypes: (type, depth) => walk(type, depth, (t) => supertypeSteps(resolve, byFrom, t)),
+    subtypes: (type, depth) => walk(type, depth, (t) => subtypeSteps(resolve, byTarget, t)),
+  };
+}
+
+/**
+ * The types that extend or implement each of `types` directly, in the order of `types`. Only the
+ * edges that name one of them are read, so it is cheap to ask for the types of a changed file.
+ */
+export async function directSubtypes(
+  store: VectorStore,
+  graph: GraphStore,
+  types: readonly TypeRef[],
+  links: FileLinks,
+): Promise<HierarchyEntry[][]> {
+  const byTarget = new Map<string, GraphEdge[]>();
+  for (const target of new Set(types.map((type) => type.name))) {
+    const edges = await graph.findEdges({ kind: 'inherit', target, limit: EDGE_LIMIT });
+    if (edges.length > 0) byTarget.set(target, edges);
+  }
+  if (byTarget.size === 0) return types.map(() => []);
+  const resolve = createResolver(store, links);
+  const found: HierarchyEntry[][] = [];
+  for (const type of types) {
+    found.push(await walk(type, 1, (t) => subtypeSteps(resolve, byTarget, t)));
+  }
+  return found;
 }
 
 /**
@@ -325,20 +386,9 @@ export async function getTypeHierarchy(
     requestedPath === '' ? undefined : requestedPath,
     TYPE_KINDS,
   );
-  const edges = await graph.findEdges({ kind: 'inherit', limit: EDGE_LIMIT });
-  let supertypes: HierarchyEntry[] = [];
-  let subtypes: HierarchyEntry[] = [];
-  if (edges.length > 0) {
-    const resolve = createResolver(store, input.links ?? (await loadFileLinks(store, graph)));
-    if (direction !== 'subtypes') {
-      const byFrom = groupBy(edges, (edge) => edge.from);
-      supertypes = await walk(chunk, depth, (type) => supertypeSteps(resolve, byFrom, type));
-    }
-    if (direction !== 'supertypes') {
-      const byTarget = groupBy(edges, (edge) => edge.target);
-      subtypes = await walk(chunk, depth, (type) => subtypeSteps(resolve, byTarget, type));
-    }
-  }
+  const relations = await loadTypeRelations(store, graph, input.links);
+  const supertypes = direction === 'subtypes' ? [] : await relations.supertypes(chunk, depth);
+  const subtypes = direction === 'supertypes' ? [] : await relations.subtypes(chunk, depth);
 
   return {
     type: {
@@ -356,7 +406,7 @@ export async function getTypeHierarchy(
     subtypes: subtypes.slice(0, limit),
     counts: { supertypes: supertypes.length, subtypes: subtypes.length },
     truncated: supertypes.length > limit || subtypes.length > limit,
-    inheritanceIndexed: edges.length > 0,
+    inheritanceIndexed: relations.indexed,
   };
 }
 

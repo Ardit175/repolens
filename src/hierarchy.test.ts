@@ -4,6 +4,7 @@ import { AmbiguousSymbolError, SymbolNotFoundError } from './context.js';
 import { InMemoryGraphStore } from './graph/store.js';
 import type { GraphEdge } from './graph/types.js';
 import {
+  directSubtypes,
   formatTypeHierarchy,
   getTypeHierarchy,
   type HierarchyEntry,
@@ -110,6 +111,40 @@ const shapes: Project = {
     'src/disc.ts': ['./circle.js'],
   },
 };
+
+describe('directSubtypes', () => {
+  it('lists only direct subtypes, one list per type, reading only their edges', async () => {
+    const { store, graph } = await setup(shapes);
+    const links = await loadFileLinks(store, graph);
+    const find = vi.spyOn(graph, 'findEdges');
+    const lists = await directSubtypes(
+      store,
+      graph,
+      [
+        { path: 'src/shape.ts', name: 'Shape', startLine: 3 },
+        { path: 'src/disc.ts', name: 'Disc', startLine: 1 },
+      ],
+      links,
+    );
+    expect(lists.map(brief)).toEqual([[['Circle', 'src/circle.ts', 1, 'imported']], []]);
+    expect(find.mock.calls.map(([query]) => query.target)).toEqual(['Shape', 'Disc']);
+  });
+
+  it('finds the types whose removed base no longer has a definition', async () => {
+    const { store, graph } = await setup({
+      files: { 'src/a.ts': [{ name: 'A' }], 'src/b.ts': [{ name: 'B' }], 'src/c.ts': [] },
+      inherits: [
+        { path: 'src/a.ts', from: 'A', target: 'Gone' },
+        { path: 'src/a.ts', from: 'A', target: 'B' },
+      ],
+    });
+    const links = await loadFileLinks(store, graph);
+    const removed = (name: string) =>
+      ({ path: 'src/c.ts', name, startLine: 1, base: true }) as const;
+    const lists = await directSubtypes(store, graph, [removed('Gone'), removed('B')], links);
+    expect(lists.map(brief)).toEqual([[['A', 'src/a.ts', 1, 'name-only']], []]);
+  });
+});
 
 describe('getTypeHierarchy', () => {
   it('lists supertypes and subtypes with depth and via', async () => {
