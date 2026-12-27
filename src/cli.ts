@@ -39,6 +39,13 @@ import {
   type HierarchyDirection,
 } from './hierarchy.js';
 import {
+  DEFAULT_IMPLEMENTATIONS_DEPTH,
+  DEFAULT_IMPLEMENTATIONS_LIMIT,
+  formatMethodImplementations,
+  getMethodImplementations,
+  MAX_IMPLEMENTATIONS_LIMIT,
+} from './implementations.js';
+import {
   DEFAULT_CONTEXT_LIMIT,
   formatSymbolContext,
   getSymbolContext,
@@ -280,6 +287,7 @@ const parseCallPathDepth = parseLimitUpTo(MAX_CALL_PATH_DEPTH);
 const parseCallPathLimit = parseLimitUpTo(MAX_CALL_PATH_LIMIT);
 const parseHierarchyDepth = parseLimitUpTo(MAX_HIERARCHY_DEPTH);
 const parseHierarchyLimit = parseLimitUpTo(MAX_HIERARCHY_LIMIT);
+const parseImplementationsLimit = parseLimitUpTo(MAX_IMPLEMENTATIONS_LIMIT);
 const parseBriefLimit = parseLimitUpTo(MAX_BRIEF_LIMIT);
 const parseTaskFiles = parseLimitUpTo(MAX_TASK_FILES);
 
@@ -1203,6 +1211,48 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
         });
         io.out(
           (options.json ? JSON.stringify(result, null, 2) : formatTypeHierarchy(result)) + '\n',
+        );
+      } catch (error) {
+        fail(io, error);
+      }
+    },
+  );
+
+  withIndexOption(
+    program
+      .command('implementations')
+      .description('Show which methods implement or override a method, and which it overrides')
+      .argument('<name>', 'Type.method, e.g. Shape.area')
+      .option('--path <file>', 'only the type defined in this file')
+      .option(
+        '--depth <n>',
+        `inheritance levels to follow, 1 to ${MAX_HIERARCHY_DEPTH}`,
+        parseHierarchyDepth,
+        DEFAULT_IMPLEMENTATIONS_DEPTH,
+      )
+      .option(
+        '--limit <n>',
+        `how many entries to list per list, 1 to ${MAX_IMPLEMENTATIONS_LIMIT}`,
+        parseImplementationsLimit,
+        DEFAULT_IMPLEMENTATIONS_LIMIT,
+      )
+      .option('--json', 'print the result as JSON'),
+  ).action(
+    async (
+      name: string,
+      options: { path?: string; depth: number; limit: number; json?: boolean; index?: string },
+    ) => {
+      try {
+        const { store, graph } = deps.createRuntime(options.index);
+        const result = await getMethodImplementations(store, graph, {
+          name,
+          ...(options.path === undefined ? {} : { path: options.path }),
+          depth: options.depth,
+          limit: options.limit,
+        });
+        io.out(
+          (options.json ? JSON.stringify(result, null, 2) : formatMethodImplementations(result)) +
+            '\n',
         );
       } catch (error) {
         fail(io, error);

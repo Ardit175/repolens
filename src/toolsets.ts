@@ -14,6 +14,7 @@ export const TOOL_GROUPS = {
     'call_graph',
     'call_path',
     'type_hierarchy',
+    'method_implementations',
     'file_dependencies',
     'change_impact',
   ],
