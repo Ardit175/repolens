@@ -25,6 +25,10 @@ interface Layout {
   imports?: Record<string, string[]>;
   /** Called symbol names per file. */
   calls?: Record<string, string[]>;
+  /** Inheritance as [subtype, base] per file. */
+  inherits?: Record<string, Array<[string, string]>>;
+  /** Kind of a symbol that is not a function. */
+  kinds?: Record<string, Chunk['kind']>;
 }
 
 function chunk(path: string, name: string, kind: Chunk['kind']): Chunk {
@@ -44,12 +48,16 @@ async function setup(layout: Layout) {
   const store = new InMemoryVectorStore();
   await store.ensureCollection(2);
   for (const path of layout.files) {
-    const chunks = (layout.symbols?.[path] ?? []).map((name) => chunk(path, name, 'function'));
+    const chunks = (layout.symbols?.[path] ?? []).map((name) =>
+      chunk(path, name, layout.kinds?.[name] ?? 'function'),
+    );
     if (chunks.length === 0) chunks.push(chunk(path, path, 'file'));
     await store.upsert(chunks.map((c) => ({ id: chunkId(c), chunk: c, vector: [1, 0] })));
   }
   const graph = new InMemoryGraphStore();
-  const paths = new Set([...Object.keys(layout.imports ?? {}), ...Object.keys(layout.calls ?? {})]);
+  const paths = new Set(
+    [layout.imports, layout.calls, layout.inherits].flatMap((edges) => Object.keys(edges ?? {})),
+  );
   for (const path of paths) {
     const language = path.endsWith('.py') ? ('python' as const) : ('typescript' as const);
     const imports: GraphEdge[] = (layout.imports?.[path] ?? []).map((module, i) => ({
@@ -67,7 +75,15 @@ async function setup(layout: Layout) {
       target,
       line: i + 10,
     }));
-    await graph.replaceFile(path, 'h', [...imports, ...calls]);
+    const inherits: GraphEdge[] = (layout.inherits?.[path] ?? []).map(([from, target]) => ({
+      path,
+      language,
+      kind: 'inherit',
+      from,
+      target,
+      line: 1,
+    }));
+    await graph.replaceFile(path, 'h', [...imports, ...calls, ...inherits]);
   }
   return { store, graph };
 }
@@ -426,9 +442,65 @@ describe('getAffectedTests', () => {
   });
 });
 
+describe('getAffectedTests with subtypes', () => {
+  const layout: Layout = {
+    files: ['src/repo.ts', 'test/fake.ts', 'test/stub.ts', 'test/repo-fake.spec.ts'],
+    symbols: { 'src/repo.ts': ['Repo', 'Clock', 'load'] },
+    kinds: { Repo: 'interface', Clock: 'interface' },
+    imports: { 'test/fake.ts': ['../src/repo'] },
+    calls: { 'test/stub.ts': ['load'] },
+    inherits: {
+      'test/fake.ts': [
+        ['FakeRepo', 'Repo'],
+        ['OtherRepo', 'Repo'],
+        ['FakeClock', 'Clock'],
+      ],
+      'test/stub.ts': [['StubRepo', 'Repo']],
+    },
+  };
+
+  it('picks a test fake that implements a changed interface', async () => {
+    const { store, graph } = await setup(layout);
+    const result = await getAffectedTests(store, graph, { paths: ['src/repo.ts'] });
+    expect(result.tests).toEqual([
+      {
+        path: 'test/fake.ts',
+        reasons: [
+          { kind: 'imports', changed: 'src/repo.ts', depth: 1 },
+          { kind: 'extends', changed: 'src/repo.ts', subtypes: 2 },
+        ],
+      },
+      {
+        path: 'test/stub.ts',
+        reasons: [
+          { kind: 'extends', changed: 'src/repo.ts', subtypes: 1, nameOnly: true },
+          { kind: 'calls', changed: 'src/repo.ts', calls: 1, nameOnly: true },
+        ],
+      },
+    ]);
+    const text = formatAffectedTests(result);
+    expect(text).toContain('    extends or implements 2 types of src/repo.ts\n');
+    expect(text).toContain(
+      '    extends or implements 1 type of src/repo.ts by name only (no import, may be unrelated)\n',
+    );
+  });
+
+  it('skips name-only subtypes of a type in a changed test file', async () => {
+    const { store, graph } = await setup({
+      files: ['test/base.ts', 'test/a.ts', 'test/b.ts'],
+      symbols: { 'test/base.ts': ['Base'] },
+      kinds: { Base: 'class' },
+      imports: { 'test/a.ts': ['./base'] },
+      inherits: { 'test/a.ts': [['A', 'Base']], 'test/b.ts': [['B', 'Base']] },
+    });
+    const result = await getAffectedTests(store, graph, { paths: ['test/base.ts'] });
+    expect(result.tests.map((t) => t.path)).toEqual(['test/base.ts', 'test/a.ts']);
+  });
+});
+
 describe('formatAffectedTests', () => {
   const note =
-    'Picked by import links, call sites (matched by name) and test file naming conventions.';
+    'Picked by import links, subtypes and call sites (matched by name) and test file naming conventions.';
 
   it('renders every reason kind', () => {
     const result: AffectedTests = {
@@ -489,7 +561,7 @@ describe('formatAffectedTests', () => {
       [
         'Changed (1): a.ts',
         'Tests to run (0):',
-        '  (none). No indexed test file imports, calls or is named after the changed files.',
+        '  (none). No indexed test file imports, extends, calls or is named after the changed files.',
         note,
       ].join('\n'),
     );
@@ -509,7 +581,7 @@ describe('formatAffectedTests', () => {
         'Changed (0): (none)',
         'Skipped (not indexed, 2): a.ts, b.ts',
         'Tests to run (0):',
-        '  (none). No indexed test file imports, calls or is named after the changed files.',
+        '  (none). No indexed test file imports, extends, calls or is named after the changed files.',
         note,
       ].join('\n'),
     );

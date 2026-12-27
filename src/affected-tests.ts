@@ -1,12 +1,12 @@
 import path from 'node:path';
 import type { GraphStore } from './graph/types.js';
 import { normalisePath, UnknownFileError } from './deps.js';
-import { getChangeImpact, type ChangeImpact } from './impact.js';
+import { getChangeImpact, type ChangeImpact, type ImpactSubtype } from './impact.js';
 import { detectLanguage, hasKnownExtension } from './language.js';
 import { compare, loadFileLinks, type FileLinks } from './map/links.js';
 import type { VectorStore } from './store/types.js';
 
-export type TestReasonKind = 'changed' | 'imports' | 'calls' | 'name';
+export type TestReasonKind = 'changed' | 'imports' | 'extends' | 'calls' | 'name';
 
 export interface TestReason {
   kind: TestReasonKind;
@@ -18,7 +18,12 @@ export interface TestReason {
   via?: string;
   /** calls: number of call sites to the changed file's symbols. */
   calls?: number;
-  /** calls: true when the test file does not import the changed file (name match only, may be unrelated). */
+  /** extends: number of the changed file's types that a type in the test file extends or implements. */
+  subtypes?: number;
+  /**
+   * calls: true when the test file does not import the changed file. extends: true when every base
+   * type was matched by name alone. Either way the match may be unrelated.
+   */
   nameOnly?: boolean;
 }
 
@@ -55,7 +60,7 @@ export const MAX_CHANGED_FILES = 50;
 export const MAX_AFFECTED_TESTS = 200;
 
 const NOTE =
-  'Picked by import links, call sites (matched by name) and test file naming conventions.';
+  'Picked by import links, subtypes and call sites (matched by name) and test file naming conventions.';
 const NON_TEST_DIRS = new Set(['fixtures', '__fixtures__', 'testdata', '__snapshots__']);
 const TEST_DIRS = new Set(['tests', 'test', 'spec']);
 
@@ -121,6 +126,7 @@ function reasonRank(reason: TestReason): number {
       return reason.depth === 1 ? 1 : 3;
     case 'name':
       return 2;
+    case 'extends':
     case 'calls':
       return reason.nameOnly === true ? 4 : 1;
   }
@@ -139,6 +145,16 @@ function addReason(reasons: Map<string, TestReason>, reason: TestReason): void {
   const key = reasonKey(reason);
   const known = reasons.get(key);
   if (known === undefined || (reason.depth ?? 0) < (known.depth ?? 0)) reasons.set(key, reason);
+}
+
+/** Why a test holding subtypes of the changed file's types, such as a fake, has to run. */
+function extendsReason(changed: string, subtypes: ImpactSubtype[]): TestReason {
+  return {
+    kind: 'extends',
+    changed,
+    subtypes: new Set(subtypes.map((subtype) => subtype.symbol)).size,
+    ...(subtypes.every((subtype) => subtype.link === 'name-only') ? { nameOnly: true } : {}),
+  };
 }
 
 /** Number of leading directory segments two paths share. */
@@ -165,8 +181,8 @@ function closestByDirectory<T extends { path: string }>(file: string, candidates
 
 /**
  * The test files that should run after changing `paths`: tests that are themselves changed, that
- * import a changed file (up to `depth` levels), that call its symbols by name, or that are named
- * after it. Every test carries the reasons it was picked.
+ * import a changed file (up to `depth` levels), that extend or implement one of its types, that
+ * call its symbols by name, or that are named after it. Every test carries the reasons it was picked.
  */
 export async function getAffectedTests(
   store: VectorStore,
@@ -235,9 +251,13 @@ export async function getAffectedTests(
           ...(file.via !== undefined ? { via: file.via } : {}),
         });
       }
+      if (file.subtypes.length > 0) {
+        const reason = extendsReason(start, file.subtypes);
+        if (!(startIsTest && reason.nameOnly === true)) add(reason);
+      }
       // A changed test's helpers (`write`, `run`, ...) share names with helpers in other tests,
       // so name-only call matches from a test are noise rather than a reason to run another test.
-      const nameOnly = file.link === 'name-only';
+      const nameOnly = file.importDepth === undefined;
       if (file.calls.length > 0 && !(startIsTest && nameOnly)) {
         add({
           kind: 'calls',
@@ -290,6 +310,12 @@ export function describeReason(reason: TestReason): string {
         : `imports ${reason.changed} at depth ${reason.depth} via ${reason.via}`;
     case 'name':
       return `named after ${reason.changed}`;
+    case 'extends': {
+      const extended = `extends or implements ${plural(reason.subtypes ?? 0, 'type')} of ${reason.changed}`;
+      return reason.nameOnly === true
+        ? `${extended} by name only (no import, may be unrelated)`
+        : extended;
+    }
     case 'calls': {
       const calls = `makes ${plural(reason.calls ?? 0, 'call')} into ${reason.changed}`;
       return reason.nameOnly === true
@@ -309,7 +335,7 @@ export function formatAffectedTests(result: AffectedTests): string {
   lines.push(`Tests to run (${result.total}):`);
   if (result.tests.length === 0) {
     lines.push(
-      '  (none). No indexed test file imports, calls or is named after the changed files.',
+      '  (none). No indexed test file imports, extends, calls or is named after the changed files.',
     );
   }
   for (const test of result.tests) {
