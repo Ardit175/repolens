@@ -164,5 +164,10 @@ Answer:
 
 ### M21 Type relationships
 - [x] Type hierarchy: the symbol graph records inheritance (`inherit` edges: extends, implements, mixins, traits, Rust `impl Trait for Type`, Swift extensions) for every supported language that has it, and the `type_hierarchy` MCP tool and `repolens hierarchy <name> [--path] [--direction] [--depth] [--limit] [--json]` list what a type extends or implements and what extends or implements it, up to 10 levels, each tied to its definition through the file's imports. `find_references` lists subtypes too. Not recorded because the bundled grammars cannot parse them: C# primary-constructor classes with a base, Kotlin `fun interface` and annotated supertypes, C++ classes with an export macro. Go interfaces are satisfied implicitly, so Go has no edges
-- [ ] Method implementations: from an interface or base method (`Shape.area`), list the methods in subtypes that implement or override it, and the base methods a method overrides
-- [ ] Subtypes in change impact: `change_impact`, `file_brief` and `review_summary` count the files whose types extend or implement a changed type, so a changed interface shows its implementers even without a call
+- [x] Method implementations: the `method_implementations` MCP tool and `repolens implementations <Type.method> [--path] [--depth] [--limit] [--json]` list the methods in subtypes that implement or override a method, the base methods it overrides, and the subtypes without their own version
+- [x] Subtypes in change impact: `change_impact`, `file_brief` and `review_summary` count the files whose types directly extend or implement a changed type, so a changed interface shows its implementers even without a call. `affected_tests` picks test fakes that implement a changed interface
+
+### M22 Sharper type links
+- [ ] Renamed imports: resolve `import { A as B }` (and the Python, Kotlin, Scala, Rust, PHP and C# forms) in `type_hierarchy`, `method_implementations` and `change_impact`, where the base type now shows as external
+- [ ] C# partial classes: treat the parts of one class as one type, so a method in another part counts as an implementation
+- [ ] Overrides in change impact: a changed method (`change_impact --symbol Shape.area`, `review_summary`) names the overriding methods, not only the subtypes
