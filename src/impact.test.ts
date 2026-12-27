@@ -34,6 +34,8 @@ interface Layout {
   /** Import modules as [module, line] pairs per file. */
   imports?: Record<string, Array<[string, number]>>;
   calls?: Record<string, CallSpec[]>;
+  /** Inheritance as [subtype, base, line] per file. */
+  inherits?: Record<string, Array<[string, string, number]>>;
 }
 
 async function setup(layout: Layout) {
@@ -57,7 +59,9 @@ async function setup(layout: Layout) {
     await store.upsert(chunks.map((chunk) => ({ id: chunkId(chunk), chunk, vector: [1, 0] })));
   }
   const graph = new InMemoryGraphStore();
-  const paths = new Set([...Object.keys(layout.imports ?? {}), ...Object.keys(layout.calls ?? {})]);
+  const paths = new Set(
+    [layout.imports, layout.calls, layout.inherits].flatMap((edges) => Object.keys(edges ?? {})),
+  );
   for (const path of paths) {
     const language = path.endsWith('.go') ? ('go' as const) : ('typescript' as const);
     const imports: GraphEdge[] = (layout.imports?.[path] ?? []).map(([module, line]) => ({
@@ -77,7 +81,15 @@ async function setup(layout: Layout) {
       ...(call.from !== undefined ? { from: call.from } : {}),
       ...(call.fromParent !== undefined ? { fromParent: call.fromParent } : {}),
     }));
-    await graph.replaceFile(path, 'h', [...imports, ...calls]);
+    const inherits: GraphEdge[] = (layout.inherits?.[path] ?? []).map(([from, target, line]) => ({
+      path,
+      language,
+      kind: 'inherit',
+      from,
+      target,
+      line,
+    }));
+    await graph.replaceFile(path, 'h', [...imports, ...calls, ...inherits]);
   }
   return { store, graph };
 }
@@ -129,8 +141,15 @@ describe('getChangeImpact', () => {
     expect(impact).toEqual({
       path: 'src/util.ts',
       symbols: [
-        { name: 'parseConfig', kind: 'function', startLine: 3, endLine: 10, callSites: 2 },
-        { name: 'Loader', kind: 'class', startLine: 12, endLine: 30, callSites: 0 },
+        {
+          name: 'parseConfig',
+          kind: 'function',
+          startLine: 3,
+          endLine: 10,
+          callSites: 2,
+          subtypes: 0,
+        },
+        { name: 'Loader', kind: 'class', startLine: 12, endLine: 30, callSites: 0, subtypes: 0 },
         {
           name: 'load',
           parent: 'Loader',
@@ -138,6 +157,7 @@ describe('getChangeImpact', () => {
           startLine: 14,
           endLine: 20,
           callSites: 1,
+          subtypes: 0,
         },
       ],
       files: [
@@ -149,14 +169,16 @@ describe('getChangeImpact', () => {
             { symbol: 'parseConfig', line: 14, from: 'main' },
             { symbol: 'Loader.load', line: 20, from: 'main' },
           ],
+          subtypes: [],
         },
         {
           path: 'src/c.go',
           link: 'name-only',
           calls: [{ symbol: 'parseConfig', line: 5, from: 'start', fromParent: 'Server' }],
+          subtypes: [],
         },
       ],
-      counts: { direct: 1, transitive: 0, nameOnly: 1, callSites: 3 },
+      counts: { direct: 1, transitive: 0, subtypeOnly: 0, nameOnly: 1, callSites: 3, subtypes: 0 },
       truncated: false,
     });
   });
@@ -192,6 +214,7 @@ describe('getChangeImpact', () => {
       path: 'src/b.ts',
       link: 'name-only',
       calls: [{ symbol: 'parseConfig', line: 2 }],
+      subtypes: [],
     });
   });
 
@@ -403,13 +426,108 @@ describe('getChangeImpact', () => {
   });
 });
 
+const SHAPES: Layout = {
+  symbols: {
+    'geo/Shape.java': [
+      { name: 'Shape', kind: 'interface', start: 1, end: 5 },
+      { name: 'area', kind: 'method', parent: 'Shape', start: 2, end: 2 },
+    ],
+    'geo/Circle.java': [{ name: 'Circle', kind: 'class', start: 3, end: 9 }],
+    'geo/Square.java': [{ name: 'Square', kind: 'class', start: 3, end: 9 }],
+    'geo/Rounded.java': [{ name: 'Rounded', kind: 'class', start: 3, end: 9 }],
+    'src/shape.ts': [{ name: 'Painter', kind: 'class', start: 1, end: 9 }],
+    'src/brush.ts': [],
+    'src/user.go': [],
+  },
+  imports: { 'src/brush.ts': [['./shape', 1]] },
+  calls: {
+    'geo/Circle.java': [{ target: 'area', line: 7, from: 'draw', fromParent: 'Circle' }],
+    'src/user.go': [{ target: 'area', line: 1 }],
+  },
+  inherits: {
+    'geo/Shape.java': [['Local', 'Shape', 4]],
+    'geo/Circle.java': [['Circle', 'Shape', 3]],
+    'geo/Square.java': [['Square', 'Shape', 3]],
+    'geo/Rounded.java': [['Rounded', 'Circle', 3]],
+    'src/brush.ts': [['Brush', 'Painter', 4]],
+  },
+};
+
+describe('getChangeImpact with subtypes', () => {
+  it('lists implementers that neither import nor call the file, direct subtypes only', async () => {
+    const { store, graph } = await setup(SHAPES);
+    const impact = await getChangeImpact(store, graph, { path: 'geo/Shape.java' });
+    expect(impact.files.map((f) => [f.path, f.link])).toEqual([
+      ['geo/Circle.java', 'subtype'],
+      ['geo/Square.java', 'subtype'],
+      ['src/user.go', 'name-only'],
+    ]);
+    expect(impact.files[0]?.subtypes).toEqual([
+      { symbol: 'Shape', name: 'Circle', line: 3, link: 'name-only' },
+    ]);
+    expect(impact.symbols.map((s) => s.subtypes)).toEqual([2, 0]);
+    expect(impact.counts).toEqual({
+      direct: 0,
+      transitive: 0,
+      subtypeOnly: 2,
+      nameOnly: 1,
+      callSites: 2,
+      subtypes: 2,
+    });
+    const text = formatChangeImpact(impact);
+    expect(text).toContain('Shape (interface) lines 1-5  0 call sites, 2 subtypes\n');
+    expect(text).toContain(
+      'Affected files (3): 0 direct importers, 0 transitive, 2 subtype only, 1 name-only caller; 2 call sites, 2 subtypes\n',
+    );
+    expect(text).toContain(
+      '  geo/Circle.java  subtype\n    line 3  Circle extends or implements Shape  (name-only)\n    line 7  Shape.area  in Circle.draw\n',
+    );
+  });
+
+  it('keeps an importing file direct and lists its subtype', async () => {
+    const { store, graph } = await setup(SHAPES);
+    const impact = await getChangeImpact(store, graph, { path: 'src/shape.ts' });
+    expect(impact.files).toEqual([
+      {
+        path: 'src/brush.ts',
+        link: 'direct',
+        importDepth: 1,
+        calls: [],
+        subtypes: [{ symbol: 'Painter', name: 'Brush', line: 4, link: 'imported' }],
+      },
+    ]);
+    expect(impact.counts).toMatchObject({ direct: 1, subtypeOnly: 0, subtypes: 1 });
+  });
+
+  it('mentions subtypes nowhere when the file has none', async () => {
+    const { store, graph } = await setup(BASE);
+    const text = formatChangeImpact(await getChangeImpact(store, graph, { path: 'src/util.ts' }));
+    expect(text).not.toContain('subtype');
+  });
+});
+
 describe('formatChangeImpact', () => {
   const small: ChangeImpact = {
     path: 'src/util.ts',
     symbol: 'parseConfig',
     symbols: [
-      { name: 'parseConfig', kind: 'function', startLine: 3, endLine: 10, callSites: 2 },
-      { name: 'load', parent: 'Loader', kind: 'method', startLine: 12, endLine: 20, callSites: 0 },
+      {
+        name: 'parseConfig',
+        kind: 'function',
+        startLine: 3,
+        endLine: 10,
+        callSites: 2,
+        subtypes: 0,
+      },
+      {
+        name: 'load',
+        parent: 'Loader',
+        kind: 'method',
+        startLine: 12,
+        endLine: 20,
+        callSites: 0,
+        subtypes: 0,
+      },
     ],
     files: [
       {
@@ -417,15 +535,24 @@ describe('formatChangeImpact', () => {
         link: 'direct',
         importDepth: 1,
         calls: [{ symbol: 'parseConfig', line: 14, from: 'main' }],
+        subtypes: [],
       },
-      { path: 'src/b.ts', link: 'transitive', importDepth: 2, via: 'src/a.ts', calls: [] },
+      {
+        path: 'src/b.ts',
+        link: 'transitive',
+        importDepth: 2,
+        via: 'src/a.ts',
+        calls: [],
+        subtypes: [],
+      },
       {
         path: 'src/c.go',
         link: 'name-only',
         calls: [{ symbol: 'parseConfig', line: 5, from: 'start', fromParent: 'Server' }],
+        subtypes: [],
       },
     ],
-    counts: { direct: 1, transitive: 1, nameOnly: 1, callSites: 2 },
+    counts: { direct: 1, transitive: 1, subtypeOnly: 0, nameOnly: 1, callSites: 2, subtypes: 0 },
     truncated: false,
   };
   const note =
@@ -455,7 +582,7 @@ describe('formatChangeImpact', () => {
       truncated: false,
       symbols: [],
       files: [],
-      counts: { direct: 0, transitive: 0, nameOnly: 0, callSites: 0 },
+      counts: { direct: 0, transitive: 0, subtypeOnly: 0, nameOnly: 0, callSites: 0, subtypes: 0 },
     });
     expect(text).toBe(
       ['src/util.ts', 'Symbols (0):', '  (none)', 'Affected files (0):', '  (none)', note].join(
@@ -467,14 +594,22 @@ describe('formatChangeImpact', () => {
   it('uses plurals, top level and the truncation notice', () => {
     const text = formatChangeImpact({
       path: 'lib.ts',
-      symbols: [{ name: 'run', kind: 'function', startLine: 1, endLine: 2, callSites: 1 }],
-      files: [
-        { path: 'a.ts', link: 'direct', importDepth: 1, calls: [{ symbol: 'run', line: 1 }] },
-        { path: 'b.ts', link: 'direct', importDepth: 1, calls: [] },
-        { path: 'c.ts', link: 'name-only', calls: [] },
-        { path: 'd.ts', link: 'name-only', calls: [] },
+      symbols: [
+        { name: 'run', kind: 'function', startLine: 1, endLine: 2, callSites: 1, subtypes: 0 },
       ],
-      counts: { direct: 2, transitive: 0, nameOnly: 2, callSites: 1 },
+      files: [
+        {
+          path: 'a.ts',
+          link: 'direct',
+          importDepth: 1,
+          calls: [{ symbol: 'run', line: 1 }],
+          subtypes: [],
+        },
+        { path: 'b.ts', link: 'direct', importDepth: 1, calls: [], subtypes: [] },
+        { path: 'c.ts', link: 'name-only', calls: [], subtypes: [] },
+        { path: 'd.ts', link: 'name-only', calls: [], subtypes: [] },
+      ],
+      counts: { direct: 2, transitive: 0, subtypeOnly: 0, nameOnly: 2, callSites: 1, subtypes: 0 },
       truncated: true,
     });
     expect(text).toContain('  run (function) lines 1-2  1 call site\n');

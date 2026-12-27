@@ -35,6 +35,8 @@ export interface BriefSymbol {
   nameOnlyBy: number;
   /** Distinct test files that call the name, whether or not they import this file. */
   testedBy: number;
+  /** Distinct non-test files with a type that directly extends or implements this one. */
+  extendedBy: number;
 }
 
 export interface BriefImport {
@@ -105,23 +107,32 @@ interface SymbolUsers {
   imported: Set<string>;
   nameOnly: Set<string>;
   tests: Set<string>;
+  subtypes: Set<string>;
 }
 
-/** For each qualified symbol name, the distinct files that call it, split by how they relate. */
-function groupCallers(files: ImpactedFile[]): Map<string, SymbolUsers> {
+/** For each qualified symbol name, the distinct files that use it, split by how they relate. */
+function groupUsers(files: ImpactedFile[]): Map<string, SymbolUsers> {
   const users = new Map<string, SymbolUsers>();
+  const usersOf = (symbol: string): SymbolUsers => {
+    const known = users.get(symbol) ?? {
+      imported: new Set<string>(),
+      nameOnly: new Set<string>(),
+      tests: new Set<string>(),
+      subtypes: new Set<string>(),
+    };
+    users.set(symbol, known);
+    return known;
+  };
   for (const file of files) {
+    const test = isTestFile(file.path);
     for (const call of file.calls) {
-      const known = users.get(call.symbol) ?? {
-        imported: new Set<string>(),
-        nameOnly: new Set<string>(),
-        tests: new Set<string>(),
-      };
-      users.set(call.symbol, known);
-      if (isTestFile(file.path)) known.tests.add(file.path);
-      else if (file.link === 'name-only') known.nameOnly.add(file.path);
+      const known = usersOf(call.symbol);
+      if (test) known.tests.add(file.path);
+      else if (file.importDepth === undefined) known.nameOnly.add(file.path);
       else known.imported.add(file.path);
     }
+    if (test) continue;
+    for (const subtype of file.subtypes) usersOf(subtype.symbol).subtypes.add(file.path);
   }
   return users;
 }
@@ -163,7 +174,7 @@ export async function getFileBrief(
   const affected = await getAffectedTests(store, graph, { paths: [start], depth, links });
   const chunks = await store.findChunks({ path: start, limit: CHUNK_LIMIT });
 
-  const users = groupCallers(impact.files);
+  const users = groupUsers(impact.files);
   const symbols: BriefSymbol[] = impact.symbols.map((symbol) => {
     const qualified = symbol.parent === undefined ? symbol.name : `${symbol.parent}.${symbol.name}`;
     const found = users.get(qualified);
@@ -176,6 +187,7 @@ export async function getFileBrief(
       importedBy: found?.imported.size ?? 0,
       nameOnlyBy: found?.nameOnly.size ?? 0,
       testedBy: found?.tests.size ?? 0,
+      extendedBy: found?.subtypes.size ?? 0,
     };
   });
 
@@ -185,7 +197,7 @@ export async function getFileBrief(
   const directImporters = deps.importers.map(describeEntry);
   const importers = directImporters.filter((entry) => !isTestFile(entry.path));
   const transitiveImporters = impact.files.filter(
-    (file) => file.link !== 'name-only' && !isTestFile(file.path),
+    (file) => file.importDepth !== undefined && !isTestFile(file.path),
   ).length;
   const tests: BriefTest[] = affected.tests.map((test) => ({
     path: test.path,
@@ -235,7 +247,11 @@ function describeSymbol(symbol: BriefSymbol): string {
     ...(symbol.nameOnlyBy > 0 ? [`${symbol.nameOnlyBy} by name only`] : []),
     ...(symbol.testedBy > 0 ? [plural(symbol.testedBy, 'test')] : []),
   ];
-  return `${head}  ${parts.length === 0 ? 'not called from other files' : `used by ${parts.join(', ')}`}`;
+  const uses = [
+    ...(parts.length > 0 ? [`used by ${parts.join(', ')}`] : []),
+    ...(symbol.extendedBy > 0 ? [`extended by ${plural(symbol.extendedBy, 'file')}`] : []),
+  ];
+  return `${head}  ${uses.length === 0 ? 'not called from other files' : uses.join(', ')}`;
 }
 
 function section(title: string, rows: string[], total: number): string[] {

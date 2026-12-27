@@ -16,6 +16,11 @@ import {
   MAX_HIERARCHY_DEPTH,
   MAX_HIERARCHY_LIMIT,
 } from '../hierarchy.js';
+import {
+  DEFAULT_IMPLEMENTATIONS_DEPTH,
+  DEFAULT_IMPLEMENTATIONS_LIMIT,
+  MAX_IMPLEMENTATIONS_LIMIT,
+} from '../implementations.js';
 import { DEFAULT_CONTEXT_LIMIT, MAX_CONTEXT_LIMIT } from '../context.js';
 import { MAX_DEPS_DEPTH } from '../deps.js';
 import { DEFAULT_MIN_COUPLING, DEFAULT_MIN_TOGETHER, MAX_COCHANGE_LIMIT } from '../cochange.js';
@@ -64,6 +69,7 @@ import {
   taskContext,
   ToolError,
   typeHierarchy,
+  methodImplementations,
   boundaryViolations,
   unimportedFiles,
   unusedSymbols,
@@ -218,7 +224,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     'change_impact',
     {
       description:
-        'Shows what a change to a file or one of its symbols can reach: the files that import it (up to depth levels) and the files that call its symbols, grouped as direct, transitive and name-only callers. Name-only callers match by symbol name and may be unrelated.',
+        'Shows what a change to a file or one of its symbols can reach: the files that import it (up to depth levels), the files with types that directly extend or implement its types, and the files that call its symbols, grouped as direct, transitive, subtype and name-only. Name-only callers match by symbol name and may be unrelated.',
       inputSchema: {
         path: z.string().min(1).describe('Path relative to the indexed root, e.g. "src/auth.ts"'),
         symbol: z
@@ -242,7 +248,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     'affected_tests',
     {
       description:
-        'Lists the test files to run after changing one or more files: tests that import a changed file (directly or through other files), call its symbols, are named after it (foo.test.ts, test_foo.py, FooTest.java, foo_test.go, ...), or are changed themselves, each with the reasons it was picked. Name-only callers may be unrelated.',
+        'Lists the test files to run after changing one or more files: tests that import a changed file (directly or through other files), extend or implement its types (fakes), call its symbols, are named after it (foo.test.ts, test_foo.py, FooTest.java, foo_test.go, ...), or are changed themselves, each with the reasons it was picked. Name-only callers may be unrelated.',
       inputSchema: {
         paths: z
           .array(z.string().min(1))
@@ -557,7 +563,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     'review_summary',
     {
       description:
-        'One review page for a pending change (the working tree, or since the merge base with a branch): the changed symbols that other files call (most callers first), the changed files ranked by how many files import them, and the test files to run. Use it before committing or when reviewing a branch. Reads git, so the server needs --root <path> or --watch <path>, and the index should be current (serve --watch). Calls match by name only. Test files are left out of the symbol lists unless includeTests is set, but changed test files are still listed under the tests to run.',
+        'One review page for a pending change (the working tree, or since the merge base with a branch): the changed symbols that other files call (most callers first), the changed types that other files extend or implement, the changed files ranked by how many files import them, and the test files to run. Use it before committing or when reviewing a branch. Reads git, so the server needs --root <path> or --watch <path>, and the index should be current (serve --watch). Calls match by name only. Test files are left out of the symbol lists unless includeTests is set, but changed test files are still listed under the tests to run.',
       inputSchema: {
         ref: z
           .string()
@@ -695,7 +701,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     'file_brief',
     {
       description:
-        'Gives everything to know before editing one file in a single call: its symbols with how many other files call each (split into files that import it, files that match by name only, and test files), what it imports, which files import it, and which test files to run. Use it to size up a file before changing it; use file_context when you need its code and symbol_context for one symbol. Calls are matched by name, so name-only counts may include unrelated symbols with the same name.',
+        'Gives everything to know before editing one file in a single call: its symbols with how many other files call each (split into files that import it, files that match by name only, and test files) and how many extend or implement each type, what it imports, which files import it, and which test files to run. Use it to size up a file before changing it; use file_context when you need its code and symbol_context for one symbol. Calls are matched by name, so name-only counts may include unrelated symbols with the same name.',
       inputSchema: {
         path: z.string().min(1).describe('Indexed file path, e.g. "src/auth.ts"'),
         depth: z
@@ -849,6 +855,44 @@ export function createServer(runtime: Runtime, version: string): McpServer {
       annotations: { readOnlyHint: true },
     },
     (input) => respond(() => typeHierarchy(runtime, input)),
+  );
+
+  registerTool(
+    'method_implementations',
+    {
+      description:
+        'Lists the methods in subtypes that implement or override an interface or base method such as "Shape.area", the base methods it overrides, and the subtypes without their own version. Use it before changing a method signature or behaviour to find every implementation in one call. The type part may be "Outer.Inner"; pass the type\'s path when it is defined in several files. Types are matched by name, so a match may belong to another type with that name, and a subtype without its own method may inherit it or be missing it.',
+      inputSchema: {
+        name: z.string().min(1).describe('"Type.method", e.g. "Shape.area"'),
+        path: z
+          .string()
+          .min(1)
+          .optional()
+          .describe(
+            'Only the type defined in this file, e.g. "src/shapes.ts"; needed when the type is defined in several files',
+          ),
+        depth: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_HIERARCHY_DEPTH)
+          .optional()
+          .describe(
+            `Inheritance levels to follow, 1-${MAX_HIERARCHY_DEPTH}, default ${DEFAULT_IMPLEMENTATIONS_DEPTH}`,
+          ),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_IMPLEMENTATIONS_LIMIT)
+          .optional()
+          .describe(
+            `Maximum entries per list, 1-${MAX_IMPLEMENTATIONS_LIMIT}, default ${DEFAULT_IMPLEMENTATIONS_LIMIT}`,
+          ),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    (input) => respond(() => methodImplementations(runtime, input)),
   );
 
   registerTool(

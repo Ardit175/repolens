@@ -29,6 +29,8 @@ interface Layout {
   imports?: Array<[string, string]>;
   /** Calls as [path, target, line]. */
   calls?: Array<[string, string, number]>;
+  /** Inheritance as [path, subtype, base]. */
+  inherits?: Array<[string, string, string]>;
   /** Text on disk per path; defaults to the text the chunks were cut from. */
   disk?: Record<string, string | undefined>;
 }
@@ -84,6 +86,9 @@ async function setup(layout: Layout) {
   }
   for (const [path, target, line] of layout.calls ?? []) {
     add(path, { path, language: 'typescript', kind: 'call', target, line });
+  }
+  for (const [path, from, target] of layout.inherits ?? []) {
+    add(path, { path, language: 'typescript', kind: 'inherit', from, target, line: 1 });
   }
   for (const [path, edges] of byPath) await graph.replaceFile(path, 'h', edges);
   return { store, graph, readFile: async (path: string) => disk[path] };
@@ -289,6 +294,111 @@ describe('getReviewSummary', () => {
   });
 });
 
+describe('getReviewSummary extended types', () => {
+  const shapes: Layout = {
+    files: {
+      'src/shape.ts': [
+        { name: 'Shape', kind: 'class', start: 1, end: 20 },
+        { name: 'area', kind: 'method', parent: 'Shape', start: 5, end: 10 },
+      ],
+      'src/named.ts': [{ name: 'Named', kind: 'interface', start: 5, end: 10 }],
+      'src/circle.ts': [],
+      'src/square.ts': [],
+      'test/fake.ts': [],
+    },
+    inherits: [
+      ['src/shape.ts', 'Local', 'Shape'],
+      ['src/circle.ts', 'Circle', 'Shape'],
+      ['src/square.ts', 'Square', 'Shape'],
+      ['test/fake.ts', 'Fake', 'Shape'],
+      ['src/circle.ts', 'Circle', 'Named'],
+    ],
+  };
+
+  it('lists the class of a changed method and orders by files', async () => {
+    const result = await run(shapes, [diff('src/named.ts'), diff('src/shape.ts')]);
+    expect(result.extendedTypes).toEqual([
+      {
+        path: 'src/shape.ts',
+        name: 'Shape',
+        kind: 'class',
+        change: 'modified',
+        startLine: 1,
+        endLine: 20,
+        subtypes: 3,
+        subtypeFiles: 3,
+      },
+      {
+        path: 'src/named.ts',
+        name: 'Named',
+        kind: 'interface',
+        change: 'modified',
+        startLine: 5,
+        endLine: 10,
+        subtypes: 1,
+        subtypeFiles: 1,
+      },
+    ]);
+    expect(result.counts.extendedTypes).toBe(2);
+    expect(formatReviewSummary(result)).toContain(
+      [
+        'Changed types extended or implemented in other files:',
+        '  src/shape.ts:1-20  Shape (class, modified)  3 subtypes in 3 files',
+        '  src/named.ts:5-10  Named (interface, modified)  1 subtype in 1 file',
+        'Changed files by importers:',
+      ].join('\n'),
+    );
+    const cut = await run(shapes, [diff('src/named.ts'), diff('src/shape.ts')], { limit: 1 });
+    expect(cut.extendedTypes.map((t) => t.name)).toEqual(['Shape']);
+    expect(cut.counts.extendedTypes).toBe(2);
+    expect(cut.truncated).toBe(true);
+  });
+
+  it('lists a type once when it and a method of it changed', async () => {
+    const result = await run(shapes, [diff('src/shape.ts', { changed: [{ start: 2, end: 8 }] })]);
+    expect(result.extendedTypes.map((t) => t.name)).toEqual(['Shape']);
+  });
+
+  it('lists a removed base type whose subtypes remain', async () => {
+    const { store, graph, readFile } = await setup({
+      files: { 'src/named.ts': FN, 'src/circle.ts': [] },
+      inherits: [['src/circle.ts', 'Circle', 'Named']],
+    });
+    const result = await getReviewSummary(store, graph, {
+      diffs: [diff('src/named.ts', { removed: [{ start: 1, end: 3 }] })],
+      readFile,
+      readBaseFile: async () => 'export interface Named {\n  name: string;\n}\n',
+    });
+    expect(result.extendedTypes).toMatchObject([
+      { name: 'Named', change: 'removed', base: true, subtypes: 1, subtypeFiles: 1 },
+    ]);
+    expect(formatReviewSummary(result)).toContain(
+      'Named (interface, removed)  1 subtype in 1 file in base',
+    );
+  });
+
+  it('keeps the current type when it replaced one of another kind under the same name', async () => {
+    const { store, graph, readFile } = await setup({
+      files: { 'src/named.ts': [{ name: 'Named', kind: 'class', start: 1, end: 9 }] },
+      inherits: [['src/circle.ts', 'Circle', 'Named']],
+    });
+    const result = await getReviewSummary(store, graph, {
+      diffs: [diff('src/named.ts', { removed: [{ start: 1, end: 3 }] })],
+      readFile,
+      readBaseFile: async () => '\nexport interface Named {\n  name: string;\n}\n',
+    });
+    expect(result.counts.removed).toBe(1);
+    expect(result.extendedTypes).toMatchObject([{ name: 'Named', kind: 'class', subtypes: 1 }]);
+    expect(result.extendedTypes[0]).not.toHaveProperty('base');
+  });
+
+  it('prints no section without inheritance', async () => {
+    const result = await run(LAYOUT, [diff('src/c.ts')]);
+    expect(result.extendedTypes).toEqual([]);
+    expect(formatReviewSummary(result)).not.toContain('extended or implemented');
+  });
+});
+
 describe('formatReviewSummary', () => {
   it('renders sections, warnings and the note', async () => {
     const result = await run({ ...LAYOUT, disk: { 'src/b.ts': 'changed' } }, [
@@ -331,8 +441,10 @@ describe('formatReviewSummary', () => {
         callSites: 0,
         tests: 0,
         staleFiles: 0,
+        extendedTypes: 0,
       },
       calledSymbols: [],
+      extendedTypes: [],
       files: [],
       tests: [],
       unindexed: [],
@@ -359,8 +471,10 @@ describe('formatReviewSummary', () => {
         callSites: 0,
         tests: 0,
         staleFiles: 0,
+        extendedTypes: 0,
       },
       calledSymbols: [],
+      extendedTypes: [],
       files: [],
       tests: [{ path: 't.test.ts', reasons: [] }],
       unindexed,

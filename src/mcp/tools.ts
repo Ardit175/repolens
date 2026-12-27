@@ -31,6 +31,7 @@ import {
 } from '../context.js';
 import { formatCallPaths, getCallPaths } from '../callpath.js';
 import { formatTypeHierarchy, getTypeHierarchy, type HierarchyDirection } from '../hierarchy.js';
+import { formatMethodImplementations, getMethodImplementations } from '../implementations.js';
 import { formatCoChangePairs, getCoChangePairs } from '../cochange.js';
 import { formatChangedSymbols, getChangedSymbols, workingTreeReader } from '../changes.js';
 import { formatReviewSummary, getReviewSummary } from '../review.js';
@@ -463,6 +464,38 @@ export async function typeHierarchy(runtime: Runtime, input: TypeHierarchyInput)
       ...(input.limit === undefined ? {} : { limit: input.limit }),
     });
     return formatTypeHierarchy(result);
+  } catch (error) {
+    if (
+      error instanceof SymbolNotFoundError ||
+      error instanceof AmbiguousSymbolError ||
+      error instanceof RangeError
+    ) {
+      throw new ToolError(error.message);
+    }
+    throw error;
+  }
+}
+
+export interface MethodImplementationsToolInput {
+  name: string;
+  path?: string | undefined;
+  depth?: number | undefined;
+  limit?: number | undefined;
+}
+
+/** The methods that implement or override a method, and the base methods it overrides. */
+export async function methodImplementations(
+  runtime: Runtime,
+  input: MethodImplementationsToolInput,
+): Promise<string> {
+  try {
+    const result = await getMethodImplementations(runtime.store, runtime.graph, {
+      name: input.name,
+      ...(input.path === undefined ? {} : { path: input.path }),
+      ...(input.depth === undefined ? {} : { depth: input.depth }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    });
+    return formatMethodImplementations(result);
   } catch (error) {
     if (
       error instanceof SymbolNotFoundError ||

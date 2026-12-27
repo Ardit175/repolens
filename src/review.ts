@@ -15,9 +15,11 @@ import {
   type ChangedSymbolsInput,
   type SymbolChange,
 } from './changes.js';
+import { qualify } from './context.js';
 import type { GraphStore } from './graph/types.js';
+import { directSubtypes, TYPE_KINDS } from './hierarchy.js';
 import { importerCounts } from './hubs.js';
-import { compare, loadFileLinks } from './map/links.js';
+import { compare, loadFileLinks, type FileLinks } from './map/links.js';
 import type { VectorStore } from './store/types.js';
 
 export interface ReviewSymbol {
@@ -35,6 +37,22 @@ export interface ReviewSymbol {
   callerFiles: number;
 }
 
+/** A changed type, or one with changed members, that types in other files extend or implement. */
+export interface ReviewExtendedType {
+  path: string;
+  name: string;
+  parent?: string;
+  kind: SymbolKind;
+  change: SymbolChange;
+  startLine: number;
+  endLine: number;
+  /** Set for a removed type: the lines are lines of the base version. */
+  base?: true;
+  /** Direct subtypes in other files, and the number of files they are in. */
+  subtypes: number;
+  subtypeFiles: number;
+}
+
 export interface ReviewFile {
   path: string;
   status: ChangedFile['status'];
@@ -49,9 +67,11 @@ export interface ReviewFile {
 
 export interface ReviewSummary {
   base: string;
-  counts: ChangedSymbols['counts'] & { tests: number; staleFiles: number };
+  counts: ChangedSymbols['counts'] & { tests: number; staleFiles: number; extendedTypes: number };
   /** Changed symbols called from at least one other file, ordered by callerFiles desc, callSites desc, path, startLine; cut to limit. */
   calledSymbols: ReviewSymbol[];
+  /** Ordered by subtypeFiles desc, subtypes desc, path, startLine; cut to limit. */
+  extendedTypes: ReviewExtendedType[];
   /** Changed indexed files ordered by importers desc, then added+deleted desc, then path; cut to limit. */
   files: ReviewFile[];
   /** From getAffectedTests, cut to MAX_REVIEW_TESTS. */
@@ -61,14 +81,14 @@ export interface ReviewSummary {
   filteredOut: number;
   /** Changed files whose indexed chunks do not match the working tree, sorted. */
   staleFiles: string[];
-  /** True when changes, tests, calledSymbols or files were cut by any limit. */
+  /** True when changes, tests, calledSymbols, extendedTypes or files were cut by any limit. */
   truncated: boolean;
 }
 
 export interface ReviewSummaryInput extends ChangedSymbolsInput {
   /** Import levels for affected tests, 1..MAX_TESTS_DEPTH, default DEFAULT_TESTS_DEPTH. */
   depth?: number;
-  /** Max calledSymbols and files each, 1..MAX_REVIEW_LIMIT, default DEFAULT_REVIEW_LIMIT. */
+  /** Max calledSymbols, extendedTypes and files each, 1..MAX_REVIEW_LIMIT, default DEFAULT_REVIEW_LIMIT. */
   limit?: number;
 }
 
@@ -86,9 +106,87 @@ function checkRange(name: string, value: number, max: number): void {
   }
 }
 
+type TypeCandidate = Omit<ReviewExtendedType, 'subtypes' | 'subtypeFiles'>;
+
+function typeKey(path: string, type: { name: string; parent?: string }): string {
+  return `${path}\n${qualify(type)}`;
+}
+
 /**
- * One review page for a diff: the changed symbols that other files call, the changed files that
- * the most files import, and the tests to run. It builds on getChangedSymbols and getAffectedTests
+ * The changed types, plus the types that only had members changed: changed lines are attributed
+ * to the innermost symbol, yet a change to a base class method reaches its subtypes too.
+ */
+async function changedTypes(store: VectorStore, files: ChangedFile[]): Promise<TypeCandidate[]> {
+  const types = new Map<string, TypeCandidate>();
+  const symbols = files.flatMap((file) =>
+    file.symbols.map((symbol) => ({ path: file.path, symbol })),
+  );
+  for (const { path, symbol } of symbols) {
+    if (!TYPE_KINDS.has(symbol.kind)) continue;
+    // A class turned into an interface is one removed and one added symbol; the current one counts.
+    const known = types.get(typeKey(path, symbol));
+    if (known !== undefined && known.base !== true) continue;
+    types.set(typeKey(path, symbol), {
+      path,
+      name: symbol.name,
+      ...(symbol.parent !== undefined ? { parent: symbol.parent } : {}),
+      kind: symbol.kind,
+      change: symbol.change,
+      startLine: symbol.startLine,
+      endLine: symbol.endLine,
+      ...(symbol.base === true ? { base: true as const } : {}),
+    });
+  }
+  for (const { path, symbol } of symbols) {
+    if (symbol.parent === undefined) continue;
+    const chunks = await store.findChunks({ name: symbol.parent, path });
+    const chunk = chunks.find((c) => TYPE_KINDS.has(c.kind));
+    if (chunk === undefined || types.has(typeKey(path, chunk))) continue;
+    types.set(typeKey(path, chunk), {
+      path,
+      name: chunk.name,
+      ...(chunk.parent !== undefined ? { parent: chunk.parent } : {}),
+      kind: chunk.kind,
+      change: 'modified',
+      startLine: chunk.startLine,
+      endLine: chunk.endLine,
+    });
+  }
+  return [...types.values()];
+}
+
+/** The changed types that have direct subtypes in another file, the most widely extended first. */
+async function findExtendedTypes(
+  store: VectorStore,
+  graph: GraphStore,
+  files: ChangedFile[],
+  links: FileLinks,
+): Promise<ReviewExtendedType[]> {
+  const types = await changedTypes(store, files);
+  const found = await directSubtypes(store, graph, types, links);
+  return types
+    .map((type, index) => {
+      const outside = found[index]!.filter((entry) => entry.at.path !== type.path);
+      return {
+        ...type,
+        subtypes: new Set(outside.map((entry) => typeKey(entry.at.path, entry))).size,
+        subtypeFiles: new Set(outside.map((entry) => entry.at.path)).size,
+      };
+    })
+    .filter((type) => type.subtypes > 0)
+    .sort(
+      (a, b) =>
+        b.subtypeFiles - a.subtypeFiles ||
+        b.subtypes - a.subtypes ||
+        compare(a.path, b.path) ||
+        a.startLine - b.startLine,
+    );
+}
+
+/**
+ * One review page for a diff: the changed symbols that other files call, the changed types that
+ * other files extend or implement, the changed files that the most files import, and the tests to
+ * run. It builds on getChangedSymbols and getAffectedTests
  * and loads the file links once for both.
  *
  * Tests are looked up for every indexed changed file that passes the path and language filters,
@@ -154,6 +252,10 @@ export async function getReviewSummary(
     );
   const calledSymbols = called.slice(0, limit);
 
+  const extended = await findExtendedTypes(store, graph, changes.files, links);
+  const extendedTypes = extended.slice(0, limit);
+  if (extended.length > extendedTypes.length) truncated = true;
+
   const allFiles: ReviewFile[] = changes.files
     .map((file) => ({
       path: file.path,
@@ -180,8 +282,14 @@ export async function getReviewSummary(
 
   return {
     base: changes.base,
-    counts: { ...changes.counts, tests: totalTests, staleFiles: staleFiles.length },
+    counts: {
+      ...changes.counts,
+      tests: totalTests,
+      staleFiles: staleFiles.length,
+      extendedTypes: extended.length,
+    },
     calledSymbols,
+    extendedTypes,
     files,
     tests,
     unindexed: changes.unindexed,
@@ -202,6 +310,14 @@ function describeCalled(symbol: ReviewSymbol): string {
   return (
     `  ${symbol.path}:${symbol.startLine}-${symbol.endLine}  ${name} (${symbol.kind}, ${symbol.change})  ` +
     `${plural(symbol.callSites, 'call site')} in ${plural(symbol.callerFiles, 'file')}${where}`
+  );
+}
+
+function describeExtended(type: ReviewExtendedType): string {
+  const where = type.base === true ? ' in base' : '';
+  return (
+    `  ${type.path}:${type.startLine}-${type.endLine}  ${qualify(type)} (${type.kind}, ${type.change})  ` +
+    `${plural(type.subtypes, 'subtype')} in ${plural(type.subtypeFiles, 'file')}${where}`
   );
 }
 
@@ -246,6 +362,12 @@ export function formatReviewSummary(result: ReviewSummary): string {
     lines.push(
       'Changed symbols called from other files:',
       ...result.calledSymbols.map(describeCalled),
+    );
+  }
+  if (result.extendedTypes.length > 0) {
+    lines.push(
+      'Changed types extended or implemented in other files:',
+      ...result.extendedTypes.map(describeExtended),
     );
   }
   if (result.files.length > 0) {

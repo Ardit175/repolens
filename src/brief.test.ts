@@ -34,6 +34,8 @@ interface Layout {
   /** Imports as [path, module, line]; the line defaults to 1. */
   imports?: Array<[string, string, number?]>;
   calls?: CallSpec[];
+  /** Inheritance as [path, subtype, base]. */
+  inherits?: Array<[string, string, string]>;
 }
 
 const sym = (name: string, start = 5, end = 10, extra: Partial<SymbolSpec> = {}): SymbolSpec => ({
@@ -102,6 +104,9 @@ async function setup(layout: Layout) {
       line: c.line,
     });
   }
+  for (const [path, from, target] of layout.inherits ?? []) {
+    add(path, { path, language: 'typescript', kind: 'inherit', from, target, line: 1 });
+  }
   for (const [path, edges] of byPath) await graph.replaceFile(path, 'h', edges);
   return { store, graph };
 }
@@ -162,6 +167,7 @@ describe('getFileBrief symbols', () => {
         importedBy: 2,
         nameOnlyBy: 1,
         testedBy: 2,
+        extendedBy: 0,
       },
       {
         name: 'logout',
@@ -172,6 +178,7 @@ describe('getFileBrief symbols', () => {
         importedBy: 1,
         nameOnlyBy: 0,
         testedBy: 0,
+        extendedBy: 0,
       },
       {
         name: 'hash',
@@ -181,6 +188,7 @@ describe('getFileBrief symbols', () => {
         importedBy: 0,
         nameOnlyBy: 1,
         testedBy: 0,
+        extendedBy: 0,
       },
       {
         name: 'unused',
@@ -190,6 +198,7 @@ describe('getFileBrief symbols', () => {
         importedBy: 0,
         nameOnlyBy: 0,
         testedBy: 0,
+        extendedBy: 0,
       },
     ]);
     expect(brief.symbols[0]).not.toHaveProperty('callSites');
@@ -225,6 +234,47 @@ describe('getFileBrief symbols', () => {
     expect(brief.symbols).toHaveLength(MAX_BRIEF_SYMBOLS);
     expect(brief.counts.symbols).toBe(MAX_BRIEF_SYMBOLS + 1);
     expect(brief.truncated).toBe(true);
+  });
+});
+
+describe('getFileBrief subtypes', () => {
+  const shapes: Layout = {
+    files: {
+      'geo/shape.ts': [
+        sym('Shape', 1, 4, { kind: 'interface' }),
+        sym('Marker', 6, 8, { kind: 'interface' }),
+      ],
+      'geo/circle.ts': [],
+      'geo/square.ts': [],
+      'geo/shape.test.ts': [],
+    },
+    calls: [call('geo/circle.ts', 'Shape', 2)],
+    inherits: [
+      ['geo/circle.ts', 'Circle', 'Shape'],
+      ['geo/circle.ts', 'Disc', 'Shape'],
+      ['geo/square.ts', 'Square', 'Shape'],
+      ['geo/shape.test.ts', 'Fake', 'Shape'],
+      ['geo/shape.test.ts', 'FakeMarker', 'Marker'],
+    ],
+  };
+
+  it('counts non-test files that extend a type without counting them as importers', async () => {
+    const brief = await run(shapes, { path: 'geo/shape.ts' });
+    expect(brief.symbols.map((s) => [s.name, s.extendedBy, s.nameOnlyBy])).toEqual([
+      ['Shape', 2, 1],
+      ['Marker', 0, 0],
+    ]);
+    expect(brief.counts.transitiveImporters).toBe(0);
+    const text = formatFileBrief(brief);
+    expect(text).toContain(
+      'Shape (interface) lines 1-4  used by 1 by name only, extended by 2 files',
+    );
+    expect(text).toContain('Marker (interface) lines 6-8  not called from other files');
+  });
+
+  it('says only that a type is extended when nothing calls it', async () => {
+    const brief = await run({ ...shapes, calls: [] }, { path: 'geo/shape.ts' });
+    expect(formatFileBrief(brief)).toContain('lines 1-4  extended by 2 files\n');
   });
 });
 

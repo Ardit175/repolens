@@ -46,7 +46,7 @@ async function call(name: string, args: Record<string, unknown>) {
 }
 
 describe('repolens MCP server', () => {
-  it('identifies itself and advertises the twenty-nine tools with schemas', async () => {
+  it('identifies itself and advertises the thirty tools with schemas', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'repolens', version: '1.2.3' });
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
@@ -69,6 +69,7 @@ describe('repolens MCP server', () => {
       'import_cycles',
       'index_status',
       'list_files',
+      'method_implementations',
       'review_summary',
       'search_code',
       'similar_code',
@@ -316,6 +317,41 @@ describe('repolens MCP server', () => {
     expect((await call('type_hierarchy', { name: 'AuthService', direction: 'up' })).isError).toBe(
       true,
     );
+  });
+
+  it('method_implementations lists the implementations and overrides of a method', async () => {
+    const source =
+      "import { AuthService } from './auth.js';\nexport class Sso extends AuthService {\n  login() {}\n}\n";
+    const chunks = await chunkFile('src/sso.ts', 'typescript', source);
+    const vectors = await runtime.embeddings.embed(chunks.map((chunk) => chunk.content));
+    await runtime.store.upsert(
+      chunks.map((chunk, i) => ({ id: chunkId(chunk), chunk, vector: vectors[i]! })),
+    );
+    const edges = await extractGraph('src/sso.ts', 'typescript', source);
+    await runtime.graph.replaceFile('src/sso.ts', 'sso', edges);
+    const down = await call('method_implementations', { name: 'AuthService.login' });
+    expect(down.isError).toBe(false);
+    expect(down.text).toContain('Implementations (1):');
+    expect(down.text).toContain('Sso.login  src/sso.ts:3-3  imported');
+    const up = await call('method_implementations', { name: 'Sso.login' });
+    expect(up.text).toContain('Overrides (1):');
+    expect(up.text).toContain('AuthService.login  src/auth.ts');
+  });
+
+  it('method_implementations reports bad input as errors', async () => {
+    const bare = await call('method_implementations', { name: 'login' });
+    expect(bare.isError).toBe(true);
+    expect(bare.text).toContain('Type.method');
+    const missing = await call('method_implementations', { name: 'AuthService.nothing' });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain('was not found');
+    for (const args of [
+      { name: 'Nothing.login' },
+      { name: 'AuthService.login', depth: 11 },
+      { name: 'AuthService.login', limit: 201 },
+    ]) {
+      expect((await call('method_implementations', args)).isError).toBe(true);
+    }
   });
 
   it('call_path returns the shortest call chains and reports bad input', async () => {

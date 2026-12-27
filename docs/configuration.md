@@ -40,6 +40,7 @@ Each index name maps to two Qdrant collections: `<name>` holds the chunks and `<
 | `repolens boundaries`                    | Checks the import links against the `boundaries` rules in `repolens.json`; `--path`, `--include-tests`, `--json`. Exits 1 on violations, 2 when no rules are configured                                                                                                                                                                                                                                                                                                                                                    |
 | `repolens callpath <from> <to>`          | Shortest call chains from one symbol to another; `--path`, `--max-depth` 1 to 8 (default 5), `--limit` 1 to 10 (default 3), `--json`                                                                                                                                                                                                                                                                                                                                                                                       |
 | `repolens hierarchy <name>`              | What a type extends or implements and what extends or implements it; `--path`, `--direction`, `--depth` 1 to 10 (default 3), `--limit` 1 to 200 (default 50), `--json`                                                                                                                                                                                                                                                                                                                                                     |
+| `repolens implementations <Type.method>` | Methods that implement or override a method, and the ones it overrides; `--path`, `--depth` 1 to 10 (default 10), `--limit` 1 to 200 (default 50), `--json`                                                                                                                                                                                                                                                                                                                                                                |
 | `repolens bench <path> --queries <file>` | Index time, search latency and recall; `--mode hybrid\|semantic` (see [benchmarks](benchmarks.md))                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `repolens status`                        | Shows file, chunk and language counts, provider, vector size and warnings for one index; `--json`                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `repolens init [path]`                   | Writes `repolens.json` with an index named after the directory; `--index <name>`, `--mcp` also adds the server to `.mcp.json`, `--mcp --http [port]` adds a shared HTTP server instead, `--force` overwrites existing entries                                                                                                                                                                                                                                                                                              |
@@ -108,7 +109,7 @@ docs/generated/
 
 ## Choosing tools
 
-An MCP client usually gives its model the definition of every tool the server lists, so tools you never use still take up context. All 29 definitions are about 31,000 characters, roughly 7,800 tokens. Serve only what you need, with `tools` in `repolens.json` or on the command line:
+An MCP client usually gives its model the definition of every tool the server lists, so tools you never use still take up context. All 30 definitions are about 32,000 characters, roughly 8,100 tokens. Serve only what you need, with `tools` in `repolens.json` or on the command line:
 
 ```bash
 repolens serve --tools core,review
@@ -116,14 +117,14 @@ repolens tools                # every tool by group, which ones serve offers her
 repolens tools core,review    # preview another selection
 ```
 
-| Group     | Tools                                                                                                                       |
-| --------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `core`    | `search_code`, `get_symbol`, `list_files`, `file_context`, `symbol_outline`, `index_status`                                 |
-| `context` | `task_context`, `file_brief`, `symbol_context`                                                                              |
-| `graph`   | `find_references`, `call_graph`, `call_path`, `type_hierarchy`, `file_dependencies`, `change_impact`                        |
-| `review`  | `changed_symbols`, `review_summary`, `untested_changes`, `affected_tests`                                                   |
-| `audit`   | `unused_symbols`, `unimported_files`, `import_cycles`, `hub_files`, `boundary_violations`, `similar_code`, `duplicate_code` |
-| `history` | `change_hotspots`, `co_change_pairs`, `file_experts`                                                                        |
+| Group     | Tools                                                                                                                          |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `core`    | `search_code`, `get_symbol`, `list_files`, `file_context`, `symbol_outline`, `index_status`                                    |
+| `context` | `task_context`, `file_brief`, `symbol_context`                                                                                 |
+| `graph`   | `find_references`, `call_graph`, `call_path`, `type_hierarchy`, `method_implementations`, `file_dependencies`, `change_impact` |
+| `review`  | `changed_symbols`, `review_summary`, `untested_changes`, `affected_tests`                                                      |
+| `audit`   | `unused_symbols`, `unimported_files`, `import_cycles`, `hub_files`, `boundary_violations`, `similar_code`, `duplicate_code`    |
+| `history` | `change_hotspots`, `co_change_pairs`, `file_experts`                                                                           |
 
 Group and tool names can be mixed, and `all` selects everything, which undoes a selection in `repolens.json`. An unknown name is an error. A tool that is left out is not listed, and calling it returns an error. The three prompts always work, because they run their analysis on the server. `repolens tools` needs no Qdrant; its token counts are estimates (4 characters per token), since the real number depends on the client's model. Restart the server after changing the selection.
 

@@ -988,6 +988,53 @@ describe('repolens index, search and doctor with a store', () => {
     expect(err).toContain('must be at most 200');
   });
 
+  it('implementations prints the methods as text and as JSON', async () => {
+    const { deps } = memory();
+    write(
+      'src/a.ts',
+      'export class Base {\n  area() {}\n}\nexport class Child extends Base {\n  area() {}\n}\n',
+    );
+    await runWith(deps, 'index', dir);
+    out = '';
+    await runWith(deps, 'implementations', 'Base.area', '--depth', '2');
+    expect(out).toContain('Base.area (class, typescript), defined at lines 2-2');
+    expect(out).toContain('Child.area  src/a.ts:5-5  same-file');
+    out = '';
+    await runWith(
+      deps,
+      'implementations',
+      'Child.area',
+      '--path',
+      'src/a.ts',
+      '--limit',
+      '5',
+      '--json',
+    );
+    const result = JSON.parse(out) as { method: string; overrides: { type: string }[] };
+    expect(result).toMatchObject({ method: 'area', overrides: [{ type: 'Base' }] });
+    expect(process.exitCode).toBeUndefined();
+    out = '';
+    await runWith(deps, 'implementations', 'Base.nothing');
+    expect(err).toContain('error: Method "nothing" was not found in Base');
+    expect(process.exitCode).toBe(1);
+    err = '';
+    await runWith(deps, 'implementations', 'Nothing.area');
+    expect(err).toContain('error: Symbol "Nothing" is not indexed');
+  });
+
+  it('implementations rejects a bad --depth and --limit and a name without a type', async () => {
+    await run('implementations', 'a.b', '--depth', '11');
+    expect(err).toContain('must be at most 10');
+    expect(process.exitCode).toBe(1);
+    err = '';
+    await run('implementations', 'a.b', '--limit', '201');
+    expect(err).toContain('must be at most 200');
+    err = '';
+    const { deps } = memory();
+    await runWith(deps, 'implementations', 'area');
+    expect(err).toContain('name must be "Type.method"');
+  });
+
   it('brief prints the symbols, imports, importers and tests of a file', async () => {
     const { deps } = memory();
     write('src/a.ts', "import { b } from './b.js';\nexport function a() { return b(); }\n");
@@ -1988,7 +2035,7 @@ describe('repolens index, search and doctor with a store', () => {
     await runWith(capture, 'serve', '--tools', 'get_symbol, search_code');
     expect(seen.pop()?.tools).toEqual(['search_code', 'get_symbol']);
     await runWith(capture, 'serve', '--tools', 'all');
-    expect(seen.pop()?.tools).toHaveLength(29);
+    expect(seen.pop()?.tools).toHaveLength(30);
   });
 
   it('serve serves every tool without a selection and rejects bad --tools values', async () => {
@@ -2023,12 +2070,12 @@ describe('repolens index, search and doctor with a store', () => {
     await runWith(deps, 'tools');
     expect(out).toContain('[x] search_code');
     expect(out).toContain('[ ] call_graph');
-    expect(out).toContain('Served: 6 of 29 tools');
+    expect(out).toContain('Served: 6 of 30 tools');
     out = '';
     await runWith(deps, 'tools', 'call_graph', '--json');
     const report = JSON.parse(out) as { served: { tools: number }; total: { tools: number } };
     expect(report.served.tools).toBe(1);
-    expect(report.total.tools).toBe(29);
+    expect(report.total.tools).toBe(30);
     expect(process.exitCode).toBeUndefined();
   });
 
