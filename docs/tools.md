@@ -410,7 +410,8 @@ Rules:
 - A name that is not indexed, or is only a function or method, returns an error. A type defined in more than one file returns an error that lists up to 10 places and asks for `path`.
 - A type name is tied to the definition in the same file (`same-file`), else one reached through up to 3 levels of imports, so barrel files work (`imported`), else every definition with that name (`name-only`). A base type with no definition in the index, such as a library type, is listed as `external` and not followed.
 - Each type is listed once, at its smallest depth, so diamonds and cycles are safe.
-- Renamed imports (`import { A as B }`) show as `external`.
+- A base type written under the alias of a renamed import (`import { A as B }`, and the same in Python, Kotlin, Scala, Rust, PHP and C#) is listed under its original name. Only the module of that import is followed, and a type of the same file with the original name is never meant.
+- Still listed under the name in the file: default imports (`import Base from`), names renamed by a re-export (`export { A as B } from`), C# `global using` aliases from another file, and a Rust `impl` whose own type is renamed.
 - An index with no inheritance data says so instead of listing nothing. An index built by an older version needs `repolens index` again.
 
 The same output is available from the terminal with `repolens hierarchy <name> [--path <file>] [--direction <direction>] [--depth <n>] [--limit <n>] [--json] [--index <name>]`.
@@ -437,7 +438,7 @@ Rules:
 
 - Types are found and linked as in `type_hierarchy`, so the same errors and link labels apply.
 - A method is looked up by the type's name, in the type's own file first, then in files that import that file directly (a C++ `.cpp` that includes the header). A same-named type elsewhere is not matched.
-- An interface or abstract method that has no chunk of its own is read from the type's code and marked `(declared only)`. This is a text match on the declaring line.
+- An interface or abstract method that has no chunk of its own is read from the type's code and marked `(declared only)`. This is a text match on the declaring line; a value that calls the name (`size = area(this)`) does not count.
 - A subtype listed without its own method may inherit it, not implement it, or keep it somewhere the lookup does not search, such as another part of a C# partial class.
 - If neither the type nor any relative has the method, the result is an error. An index with no inheritance data says so instead of listing nothing.
 
@@ -554,5 +555,6 @@ A failure comes back as a protocol error whose message is the tool's: `review_ch
 - `search_code` is hybrid by default: identifiers in the query (camelCase, snake_case, `Class.method`, or a one-word query) are matched against symbol names exactly and ranked first, then the semantic hits follow. Pass `mode: "semantic"` for vector similarity only. A name-only hit has no score and is marked `name match`.
 
 - `find_references` and `call_graph` match by name as written at the call site. repolens does not resolve types or modules, so two unrelated functions with the same name are reported together. The output says so.
+- `find_references` lists a renamed import under the original name, with the new one after it (`import from "./shape.js" as Base`). Calls made through the new name are listed under the new name.
 - `call_graph` shows at most 25 nodes per level.
 - Tools read what was indexed, not the files on disk. Re-run `repolens index` after code changes, or start the server with `repolens serve --watch <path>` to re-index automatically.
