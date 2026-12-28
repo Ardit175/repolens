@@ -1,4 +1,9 @@
+import { chunkFile } from './chunker/index.js';
 import type { EmbeddingProvider } from './embeddings/index.js';
+import { extractGraph } from './graph/index.js';
+import { InMemoryGraphStore } from './graph/store.js';
+import type { Language } from './language.js';
+import { chunkId, InMemoryVectorStore } from './store/index.js';
 
 const DIMENSIONS = 64;
 
@@ -25,4 +30,17 @@ export class FakeEmbeddingProvider implements EmbeddingProvider {
       return vector;
     });
   }
+}
+
+/** Chunks and links real source files, given as path to code, into in-memory stores. */
+export async function indexSources(language: Language, files: Record<string, string>) {
+  const store = new InMemoryVectorStore();
+  await store.ensureCollection(2);
+  const graph = new InMemoryGraphStore();
+  for (const [path, code] of Object.entries(files)) {
+    const chunks = await chunkFile(path, language, code);
+    await store.upsert(chunks.map((chunk) => ({ id: chunkId(chunk), chunk, vector: [1, 0] })));
+    await graph.replaceFile(path, path, await extractGraph(path, language, code));
+  }
+  return { store, graph };
 }
