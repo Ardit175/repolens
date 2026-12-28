@@ -351,3 +351,10 @@ One entry per scheduled run, newest last.
 - Next: M22, starting with renamed imports (`import { A as B }`) in the type links. The Azure smoke test, the real-repo benchmark and npm publishing are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN); the proxy still answered 403 for Azure today.
 - Design decision: overrides are computed when the question is asked and not stored in the index. Storing them would make reads a little faster, but editing a base class would leave wrong links in files that did not change. The lookup only touches the relatives of one type, so it stays fast without that risk.
 - LinkedIn: repolens can now list every implementation of an interface method, and every class that is still missing one, before you change the interface.
+
+## 2026-12-28 M22 Renamed imports, and a fix for method implementations
+- Built: a class that extends a type under another name (`import { Shape as Base }`, then `extends Base`) is now linked to `Shape` in `type_hierarchy`, `method_implementations` and `change_impact`, for TypeScript, Python, Kotlin, Scala, Rust, PHP and C#. `find_references` lists the import under the original name and shows the new one. An index built by an older version needs one `repolens index` run; nothing is embedded again.
+- Fixed: `method_implementations` no longer takes a field such as `size = area(this)` for an implementation of `area`.
+- Next: M22 C# partial classes, then overriding methods in change impact. The Azure smoke test, the real-repo benchmark and npm publishing are still blocked on Ardit (allow `*.openai.azure.com`, NPM_TOKEN).
+- Design decision: the new name is translated back to the original while the file is indexed, not when a question is asked. That is safe because the import and the class using it sit in the same file, so they always change together. Links between files are still worked out at question time, because those can go stale.
+- LinkedIn: repolens now follows a class to its real base type even when the import gives that type a different name.
