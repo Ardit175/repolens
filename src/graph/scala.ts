@@ -43,7 +43,7 @@ function identifiers(node: Node): Node[] {
 
 /**
  * Records one `import_declaration`: `import a.B`, `import a.{B, C => D, _}`, `import a._`.
- * An import is recorded under the name it makes visible, or `*` for a wildcard.
+ * An import is recorded under its original name, or `*` for a wildcard. `D => _` hides a name.
  */
 function addImport(declaration: Node, c: EdgeCollector): void {
   const children = declaration.namedChildren.filter((n): n is Node => n !== null);
@@ -57,8 +57,8 @@ function addImport(declaration: Node, c: EdgeCollector): void {
     for (const selector of selectors.namedChildren) {
       if (!selector) continue;
       if (selector.type === 'renamed_identifier') {
-        const alias = identifiers(selector)[1];
-        if (alias && alias.text !== '_') c.addImport(alias.text, module, declaration);
+        const [name, alias] = identifiers(selector);
+        if (name && alias) c.addImport(name.text, module, declaration, alias.text);
       } else if (selector.type === 'wildcard' || selector.text === '_') {
         c.addImport('*', module, declaration);
       } else {

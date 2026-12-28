@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { chunkFile } from './chunker/index.js';
 import type { Chunk, SymbolKind } from './chunker/types.js';
 import { AmbiguousSymbolError, SymbolNotFoundError } from './context.js';
-import { extractGraph } from './graph/index.js';
 import { InMemoryGraphStore } from './graph/store.js';
 import type { GraphEdge } from './graph/types.js';
 import {
@@ -14,6 +12,7 @@ import {
 import type { Language } from './language.js';
 import { loadFileLinks } from './map/links.js';
 import { chunkId, InMemoryVectorStore } from './store/index.js';
+import { indexSources } from './testing.js';
 
 interface Spec {
   name: string;
@@ -217,6 +216,29 @@ describe('getMethodImplementations', () => {
     expect(await declared('  $get<T>(): T;', '$get')).toBe(1);
   });
 
+  it('does not take a value that calls the name for a declaration', async () => {
+    const declared = async (content: string) => {
+      const project: Project = { files: { 'a.ts': [{ name: 'S', content }] } };
+      const found = await run(project, { name: 'S.area' }).catch(() => undefined);
+      return found?.definitions[0]?.startLine;
+    };
+    expect(await declared('  size = area(this);')).toBeUndefined();
+    expect(await declared('  size: int = area(1)')).toBeUndefined();
+    expect(await declared('  size =\n    area(this);')).toBeUndefined();
+    expect(await declared('  size = { width: area(1) };')).toBeUndefined();
+    expect(await declared('  type = area(1);')).toBeUndefined();
+    expect(await declared('  double Size => area(this);')).toBeUndefined();
+    expect(await declared('  get size() { return area(this); }')).toBeUndefined();
+    // Declarations next to an equals sign that is not an assignment to a member.
+    expect(await declared('  size = 1; area(): number;')).toBe(1);
+    expect(await declared('  @Size(max = 3) double area();')).toBe(1);
+    expect(await declared('  template <typename T = int> T area();')).toBe(1);
+    expect(await declared('  @Size(limit = @Limit(max = 3)) double area();')).toBe(1);
+    expect(await declared('export type S = { area(): number };')).toBe(1);
+    expect(await declared('  // =====\n  area(): number;')).toBe(2);
+    expect(await declared('  area = () => 1;')).toBe(1);
+  });
+
   it('reuses given links', async () => {
     const { store, graph } = await setup(shapes);
     const links = await loadFileLinks(store, graph);
@@ -346,15 +368,35 @@ const sources: Source[] = [
 ];
 
 describe('getMethodImplementations on real source', () => {
+  it.each<[Language, Record<string, string>]>([
+    [
+      'typescript',
+      {
+        'shape.ts': 'export abstract class Shape {\n  abstract area(): number;\n}\n',
+        'broken.ts':
+          "import { Shape } from './shape.js';\nimport { area } from './area.js';\nexport class Broken extends Shape {\n  size = area(this);\n}\n",
+      },
+    ],
+    [
+      'python',
+      {
+        'shape.py': 'class Shape:\n    def area(self):\n        ...\n',
+        'broken.py':
+          'from shape import Shape\nfrom areas import area\nclass Broken(Shape):\n    size = area(1)\n',
+      },
+    ],
+  ])(
+    'lists a type whose field only calls the name as without it in %s',
+    async (language, files) => {
+      const { store, graph } = await indexSources(language, files);
+      const result = await getMethodImplementations(store, graph, { name: 'Shape.area' });
+      expect(result.implementations).toEqual([]);
+      expect(result.without.map((w) => w.name)).toEqual(['Broken']);
+    },
+  );
+
   it.each(sources)('links both directions in $language', async (source) => {
-    const store = new InMemoryVectorStore();
-    await store.ensureCollection(2);
-    const graph = new InMemoryGraphStore();
-    for (const [path, code] of Object.entries(source.files)) {
-      const chunks = await chunkFile(path, source.language, code);
-      await store.upsert(chunks.map((chunk) => ({ id: chunkId(chunk), chunk, vector: [1, 0] })));
-      await graph.replaceFile(path, path, await extractGraph(path, source.language, code));
-    }
+    const { store, graph } = await indexSources(source.language, source.files);
     const [basePath, baseLine, declared] = source.base;
     const [path, line] = source.implementation;
 

@@ -19,7 +19,10 @@ function addImports(node: Node, c: EdgeCollector): void {
   if (!moduleNode) return;
   for (const item of node.namedChildren) {
     if (!item || item.startIndex === moduleNode.startIndex) continue;
-    c.addImport(item.type === 'wildcard_import' ? '*' : dottedName(item), moduleNode.text, item);
+    const alias =
+      item.type === 'aliased_import' ? item.childForFieldName('alias')?.text : undefined;
+    const name = item.type === 'wildcard_import' ? '*' : dottedName(item);
+    c.addImport(name, moduleNode.text, item, alias);
   }
 }
 

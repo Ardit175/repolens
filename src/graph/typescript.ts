@@ -35,7 +35,10 @@ function addImports(node: Node, c: EdgeCollector): void {
     } else if (part.type === 'named_imports') {
       for (const spec of part.namedChildren) {
         const name = spec?.childForFieldName('name');
-        if (spec && name) c.addImport(name.text, module, spec); // original name, not the alias
+        if (!spec || !name) continue;
+        // `default` is not the name of anything, so `{ default as B }` renames nothing known.
+        const alias = name.text === 'default' ? undefined : spec.childForFieldName('alias')?.text;
+        c.addImport(name.text, module, spec, alias);
       }
     }
   }

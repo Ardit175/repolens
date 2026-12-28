@@ -33,6 +33,19 @@ export function runGraphStoreContract(name: string, makeStore: () => Promise<Gra
       expect(await store.findEdges({ path: 'src/a.ts' })).toEqual([imp, edge]);
     });
 
+    it('keeps the alias of a renamed import and the module of the base it names', async () => {
+      const imp = makeEdge('a.ts', { kind: 'import', target: 'A', module: './x.js', alias: 'B' });
+      const base = makeEdge('a.ts', {
+        kind: 'inherit',
+        target: 'A',
+        module: './x.js',
+        from: 'C',
+        line: 2,
+      });
+      await store.replaceFile('a.ts', 'h', [imp, base]);
+      expect(await store.findEdges({ target: 'A' })).toEqual([imp, base]);
+    });
+
     it('records a file with zero edges by its hash', async () => {
       await store.replaceFile('src/empty.ts', 'h0', []);
       expect(await store.listHashes()).toEqual(new Map([['src/empty.ts', 'h0']]));

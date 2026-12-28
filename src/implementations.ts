@@ -93,6 +93,11 @@ interface Owner {
 
 type FindMethod = (owner: Owner) => Promise<MethodSite[]>;
 
+/** A line of code without its comment; empty for a line that is only a comment. */
+function withoutComment(line: string): string {
+  return /^\s*(\/\/|\/\*|\*|#)/.test(line) ? '' : line.split('//')[0]!;
+}
+
 /**
  * The line of a type's code that declares `method`, as an offset into the code. Several languages
  * keep interface and abstract declarations inside the type's chunk instead of chunking them.
@@ -101,9 +106,10 @@ function declarationLine(content: string, method: string): number | undefined {
   const escaped = method.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
   const word = '[\\p{L}\\p{N}_$]';
   const name = new RegExp(`(?<!${word})${escaped}(?!${word})`, 'gu');
-  const index = content.split('\n').findIndex((line) => {
-    if (/^\s*(\/\/|\/\*|\*|#)/.test(line)) return false;
-    const code = line.split('//')[0]!;
+  const lines = content.split('\n').map(withoutComment);
+  const index = lines.findIndex((code, i) => {
+    // The value of a declaration that a formatter moved to its own line.
+    if (/=>?\s*$/.test(lines[i - 1] ?? '')) return false;
     return [...code.matchAll(name)].some((match) =>
       declares(code.slice(0, match.index), code.slice(match.index + method.length)),
     );
@@ -116,7 +122,28 @@ function declares(before: string, after: string): boolean {
   // `this.area()` is a call, and a name inside parentheses is a parameter or an argument.
   if (/(\.|->|::)$/.test(before)) return false;
   if (before.split('(').length > before.split(')').length) return false;
-  return /\b(def|fun|fn|func)\s+$/.test(before) || /^\s*[(<:?!=]/.test(after);
+  if (/\b(def|fun|fn|func)\s+$/.test(before)) return true;
+  return !isValue(before) && /^\s*[(<:?!=]/.test(after);
+}
+
+/** Drops `(...)` and `<...>` groups from the inside out, so nested ones go too. */
+function withoutGroups(code: string): string {
+  let current = code;
+  let previous: string;
+  do {
+    previous = current;
+    current = previous.replace(/\([^()]*\)|<[^<>]*>/g, '');
+  } while (current !== previous);
+  return current;
+}
+
+/** Whether what follows `before` is a value: `size = area(1)` and `return area(1)` use the name. */
+function isValue(before: string): boolean {
+  // `=` inside an annotation or a default type argument assigns nothing on this level.
+  const statement = withoutGroups(before.slice(before.lastIndexOf(';') + 1));
+  // The members of `type Shape = { area(): number }` are declarations.
+  if (/^\s*(export\s+)?(declare\s+)?type\s+[\p{L}_$]/u.test(statement)) return false;
+  return /=|\breturn\b/.test(statement);
 }
 
 /** Files that import `path` directly. */

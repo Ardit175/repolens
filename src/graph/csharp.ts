@@ -35,7 +35,11 @@ function simpleName(node: Node | null): Node | undefined {
 function addUsing(node: Node, c: EdgeCollector): void {
   // The namespace is the last named child; for `using A = X.Y;` the alias comes before it.
   const target = node.namedChildren[node.namedChildren.length - 1];
-  if (target) c.addImport('*', target.text, node);
+  if (!target) return;
+  const equals = node.namedChildren.find((n) => n?.type === 'name_equals');
+  const name = equals && simpleName(target);
+  if (name) c.addImport(name.text, target.text, node, equals.namedChildren[0]?.text);
+  else c.addImport('*', target.text, node);
 }
 
 /** Records usings and calls in a subtree. */

@@ -90,7 +90,18 @@ interface Resolution {
   definitions: Chunk[];
 }
 
-type Resolve = (typeName: string, fromPath: string, except?: TypeRef) => Promise<Resolution>;
+interface ResolveOptions {
+  /** A definition the name cannot mean. */
+  except?: TypeRef | undefined;
+  /** The import the name came through under another name; other imports are not searched. */
+  module?: string | undefined;
+}
+
+type Resolve = (
+  typeName: string,
+  fromPath: string,
+  options?: ResolveOptions,
+) => Promise<Resolution>;
 
 /** One relative found by a single step, before duplicates are dropped. */
 interface Step {
@@ -106,13 +117,17 @@ function identity(chunk: TypeRef): string {
   return `${chunk.path}:${qualify(chunk)}:${chunk.startLine}`;
 }
 
-/** Files each file imports directly. */
+const importKey = (path: string, module: string) => `${path}\n${module}`;
+
+/** Files each file imports directly, by file and by file and module specifier. */
 function importsByFile(links: FileLinks): Map<string, Set<string>> {
   const imports = new Map<string, Set<string>>();
-  for (const { from, to } of links.resolved) {
-    const known = imports.get(from);
-    if (known) known.add(to);
-    else imports.set(from, new Set([to]));
+  for (const { from, to, edge } of links.resolved) {
+    for (const key of [from, importKey(from, edge.module ?? '')]) {
+      const known = imports.get(key);
+      if (known) known.add(to);
+      else imports.set(key, new Set([to]));
+    }
   }
   return imports;
 }
@@ -120,6 +135,8 @@ function importsByFile(links: FileLinks): Map<string, Set<string>> {
 /**
  * The one place a type name is tied to definitions, for both ends of every edge. A definition in
  * the same file wins, then the nearest one reached through imports, then every other one by name.
+ * A renamed import never means a type of the same file, and only its own module is followed, since
+ * a file often renames an import exactly because it has another type with that name.
  */
 function createResolver(store: VectorStore, links: FileLinks): Resolve {
   const imports = importsByFile(links);
@@ -134,15 +151,16 @@ function createResolver(store: VectorStore, links: FileLinks): Resolve {
     }
     return types;
   };
-  return async (typeName, fromPath, except) => {
-    const all = await typesNamed(typeName);
-    const types =
-      except === undefined ? all : all.filter((chunk) => identity(chunk) !== identity(except));
+  return async (typeName, fromPath, { except, module } = {}) => {
+    const excluded = except === undefined ? undefined : identity(except);
+    const types = (await typesNamed(typeName)).filter(
+      (chunk) => identity(chunk) !== excluded && (module === undefined || chunk.path !== fromPath),
+    );
     if (types.length === 0) return { link: 'external', definitions: [] };
     const local = types.filter((chunk) => chunk.path === fromPath);
     if (local.length > 0) return { link: 'same-file', definitions: local };
     const seen = new Set([fromPath]);
-    let frontier = [fromPath];
+    let frontier = [module === undefined ? fromPath : importKey(fromPath, module)];
     for (let level = 1; level <= IMPORT_LEVELS && frontier.length > 0; level++) {
       const next: string[] = [];
       for (const file of frontier) {
@@ -209,7 +227,10 @@ async function supertypeSteps(
     const subtype = narrowByParent(await resolve(type.name, edge.path), edge);
     if (!subtype.some((chunk) => identity(chunk) === identity(type))) continue;
     // A type never extends itself, so `class Error extends lib.Error` looks past its own chunk.
-    const base = await resolve(edge.target, edge.path, type);
+    const base = await resolve(edge.target, edge.path, {
+      except: type,
+      module: edge.module,
+    });
     if (base.definitions.length === 0) {
       steps.push({
         key: `external:${edge.target}`,
@@ -235,7 +256,10 @@ async function subtypeSteps(
   const steps: Step[] = [];
   const wanted = identity(type);
   const linkTo = async (edge: GraphEdge, subtype?: Chunk): Promise<HierarchyLink | undefined> => {
-    const base = await resolve(edge.target, edge.path, subtype);
+    const base = await resolve(edge.target, edge.path, {
+      except: subtype,
+      module: edge.module,
+    });
     // A removed type has no definition left, so its subtypes are the ones whose base is now missing.
     if (type.base === true) return base.definitions.length === 0 ? 'name-only' : undefined;
     return base.definitions.some((chunk) => identity(chunk) === wanted) ? base.link : undefined;
@@ -411,7 +435,7 @@ export async function getTypeHierarchy(
 }
 
 const HIERARCHY_NOTE =
-  'Types are matched by name, so name-only links may be another type with that name, and renamed imports (`import { A as B }`) show as external.';
+  'Types are matched by name, so name-only links may be another type with that name.';
 export const NO_INHERITANCE_NOTE =
   'The index has no inheritance data, so relatives of this type cannot be listed. If it was built by an older version, run `repolens index` again.';
 

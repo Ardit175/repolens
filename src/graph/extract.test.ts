@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { edgesHash, extractGraph } from './index.js';
 
-/** Compact view of edges: "kind target [module] [[parent.]from]@line". */
+/** Compact view of edges: "import target [as alias] module@line", "kind target [parent.]from@line". */
 async function edges(path: string, language: Parameters<typeof extractGraph>[1], src: string) {
   const all = await extractGraph(path, language, src);
   return all.map((e) => {
     const where = e.from ? `${e.fromParent ? e.fromParent + '.' : ''}${e.from}` : '-';
     return e.kind === 'import'
-      ? `import ${e.target} ${e.module}@${e.line}`
+      ? `import ${e.target}${e.alias ? ` as ${e.alias}` : ''} ${e.module}@${e.line}`
       : `${e.kind} ${e.target} ${where}@${e.line}`;
   });
 }
@@ -28,7 +28,7 @@ describe('TypeScript edges', () => {
     expect(await edges('a.ts', 'typescript', src)).toEqual([
       'import def ./a.js@1',
       'import a ./b.js@2',
-      'import b ./b.js@2',
+      'import b as c ./b.js@2',
       'import * ./c.js@3',
       'import * ./side.js@4',
       'import T ./t.js@5',
@@ -105,7 +105,7 @@ describe('Python edges', () => {
       'import * c@2',
       'import * d@2',
       'import a m@3',
-      'import b m@3',
+      'import b as c m@3',
       'import sibling .@4',
       'import thing ..pkg.mod@5',
       'import * n@6',
@@ -164,7 +164,7 @@ describe('C# edges', () => {
       'import * System@1',
       'import * System.Collections.Generic@2',
       'import * System.Math@3',
-      'import * System.IO@4',
+      'import IO System.IO@4',
     ]);
   });
 
@@ -415,10 +415,10 @@ describe('Rust edges', () => {
     ].join('\n');
     expect(await edges('a.rs', 'rust', src)).toEqual([
       'import HashMap std::collections::HashMap@1',
-      'import IoResult std::io::Result@2',
+      'import Result as IoResult std::io::Result@2',
       'import fmt std::fmt@3',
       'import Display std::fmt::Display@3',
-      'import W std::fmt::Write@3',
+      'import Write as W std::fmt::Write@3',
       'import * crate::util@4',
       'import serde serde@5',
     ]);
@@ -529,9 +529,9 @@ describe('PHP edges', () => {
     ].join('\n');
     expect(await edges('a.php', 'php', src)).toEqual([
       'import Helpers Util\\Helpers@2',
-      'import Fmt Util\\Format@3',
+      'import Format as Fmt Util\\Format@3',
       'import Box Lib\\Box@4',
-      'import T Lib\\Tag@4',
+      'import Tag as T Lib\\Tag@4',
       'import util/helpers.php util/helpers.php@5',
       'import a.php a.php@6',
     ]);
@@ -583,7 +583,7 @@ describe('Kotlin edges', () => {
     ].join('\n');
     expect(await edges('a.kt', 'kotlin', src)).toEqual([
       'import Helpers util.Helpers@2',
-      'import Fmt util.Format@3',
+      'import Format as Fmt util.Format@3',
       'import * lib@4',
     ]);
   });
@@ -711,7 +711,7 @@ describe('Scala edges', () => {
     expect(await edges('a.scala', 'scala', src)).toEqual([
       'import mutable scala.collection.mutable@1',
       'import Try scala.util@2',
-      'import Ok scala.util@2',
+      'import Success as Ok scala.util@2',
       'import * java.util@3',
       'import C a.b@4',
       'import * a.b@4',

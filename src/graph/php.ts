@@ -71,8 +71,8 @@ function useClause(clause: Node, prefix: string, c: EdgeCollector): void {
   if (!path) return;
   const alias = clause.namedChildren.find((n) => n?.type === 'namespace_aliasing_clause');
   const module = (prefix + path.text).replace(/^\\/, '');
-  const target = alias?.namedChildren[0]?.text ?? module.split('\\').at(-1);
-  if (target) c.addImport(target, module, clause);
+  const target = module.split('\\').at(-1);
+  if (target) c.addImport(target, module, clause, alias?.namedChildren[0]?.text);
 }
 
 function useDeclaration(decl: Node, c: EdgeCollector): void {

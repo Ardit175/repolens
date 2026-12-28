@@ -22,8 +22,9 @@ export class EdgeCollector {
     this.language = detectLanguage(path) ?? fallback;
   }
 
-  addImport(target: string, module: string, at: Node): void {
-    this.add('import', target, at, { module });
+  /** `alias` is the name the file gives `target`, when it renames it. */
+  addImport(target: string, module: string, at: Node, alias?: string): void {
+    this.add('import', target, at, { module, ...(alias !== target && { alias }) });
   }
 
   addCall(target: string, at: Node, scope: Scope): void {
@@ -31,7 +32,7 @@ export class EdgeCollector {
   }
 
   /** `scope.from` is the type that extends or implements `target`. */
-  addInherit(target: string, at: Node, scope: Scope & { from: string }): void {
+  addInherit(target: string, at: Node, scope: Scope & { from: string; module?: string }): void {
     this.add('inherit', target, at, scope);
   }
 
@@ -39,7 +40,7 @@ export class EdgeCollector {
     kind: EdgeKind,
     target: string,
     at: Node,
-    extra: Partial<Pick<GraphEdge, 'module' | 'from' | 'fromParent'>>,
+    extra: { module?: string; alias?: string | undefined } & Scope,
   ): void {
     const edge: GraphEdge = {
       path: this.path,
@@ -47,11 +48,13 @@ export class EdgeCollector {
       kind,
       target,
       ...(extra.module !== undefined && { module: extra.module }),
+      ...(extra.alias !== undefined && { alias: extra.alias }),
       ...(extra.from !== undefined && { from: extra.from }),
       ...(extra.fromParent !== undefined && { fromParent: extra.fromParent }),
       line: at.startPosition.row + 1,
     };
-    const key = [kind, target, edge.from, edge.fromParent, edge.line, edge.module].join('\0');
+    const { from, fromParent, line, module, alias } = edge;
+    const key = [kind, target, from, fromParent, line, module, alias].join('\0');
     if (this.seen.has(key)) return;
     this.seen.add(key);
     this.edges.push(edge);

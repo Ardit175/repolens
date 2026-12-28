@@ -184,8 +184,10 @@ export interface FindReferencesInput {
 }
 
 function describeReference(edge: GraphEdge): string {
-  if (edge.kind === 'import')
-    return `${edge.path}:${edge.line}  import from "${edge.module ?? ''}"`;
+  if (edge.kind === 'import') {
+    const alias = edge.alias === undefined ? '' : ` as ${edge.alias}`;
+    return `${edge.path}:${edge.line}  import from "${edge.module ?? ''}"${alias}`;
+  }
   const parent = edge.fromParent === undefined ? '' : `${edge.fromParent}.`;
   const where = edge.from === undefined ? 'top level' : `${parent}${edge.from}`;
   return `${edge.path}:${edge.line}  ${edge.kind === 'inherit' ? 'base type of' : 'call in'} ${where}`;

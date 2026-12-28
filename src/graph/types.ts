@@ -12,13 +12,20 @@ export interface GraphEdge {
   language: Language;
   kind: EdgeKind;
   /**
-   * Imports: the imported name (`readFile`, or `*` for a whole-module import).
+   * Imports: the imported name (`readFile`, or `*` for a whole-module import), also when the file
+   * gives it another name.
    * Calls: the called function or method name, without the receiver (`foo` for `a.b.foo()`).
-   * Inherits: the simple name of the base type (`Base` for `extends ns.Base<T>`).
+   * Inherits: the simple name of the base type (`Base` for `extends ns.Base<T>`), or the original
+   * name when the file extends a renamed import (`A` for `import { A as B }` and `extends B`).
    */
   target: string;
-  /** Imports only: the module specifier as written, for example `./util.js` or `os.path`. */
+  /**
+   * Imports: the module specifier as written, for example `./util.js` or `os.path`.
+   * Inherits: the specifier of the renamed import that `target` came from, absent otherwise.
+   */
   module?: string;
+  /** Imports only: the name the file uses instead of `target` (`B` for `import { A as B }`). */
+  alias?: string;
   /**
    * Calls: name of the symbol that contains the call, absent for top-level code.
    * Inherits: name of the type that extends or implements `target`, always set.
