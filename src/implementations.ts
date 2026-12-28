@@ -126,12 +126,21 @@ function declares(before: string, after: string): boolean {
   return !isValue(before) && /^\s*[(<:?!=]/.test(after);
 }
 
+/** Drops `(...)` and `<...>` groups from the inside out, so nested ones go too. */
+function withoutGroups(code: string): string {
+  let current = code;
+  let previous: string;
+  do {
+    previous = current;
+    current = previous.replace(/\([^()]*\)|<[^<>]*>/g, '');
+  } while (current !== previous);
+  return current;
+}
+
 /** Whether what follows `before` is a value: `size = area(1)` and `return area(1)` use the name. */
 function isValue(before: string): boolean {
-  const statement = before
-    .slice(before.lastIndexOf(';') + 1)
-    // `=` inside an annotation or a default type argument assigns nothing on this level.
-    .replace(/\([^()]*\)|<[^<>]*>/g, '');
+  // `=` inside an annotation or a default type argument assigns nothing on this level.
+  const statement = withoutGroups(before.slice(before.lastIndexOf(';') + 1));
   // The members of `type Shape = { area(): number }` are declarations.
   if (/^\s*(export\s+)?(declare\s+)?type\s+[\p{L}_$]/u.test(statement)) return false;
   return /=|\breturn\b/.test(statement);

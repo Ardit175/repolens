@@ -233,6 +233,7 @@ describe('getMethodImplementations', () => {
     expect(await declared('  size = 1; area(): number;')).toBe(1);
     expect(await declared('  @Size(max = 3) double area();')).toBe(1);
     expect(await declared('  template <typename T = int> T area();')).toBe(1);
+    expect(await declared('  @Size(limit = @Limit(max = 3)) double area();')).toBe(1);
     expect(await declared('export type S = { area(): number };')).toBe(1);
     expect(await declared('  // =====\n  area(): number;')).toBe(2);
     expect(await declared('  area = () => 1;')).toBe(1);
