@@ -34,10 +34,7 @@ function addImport(header: Node, c: EdgeCollector): void {
   const wildcard = header.namedChildren.some((n) => n?.type === 'wildcard_import');
   const last = path.namedChildren.at(-1)?.text;
   if (wildcard) c.addImport('*', path.text, header);
-  else if (alias) {
-    const name = alias.namedChildren[0]?.text;
-    if (name) c.addImport(name, path.text, header);
-  } else if (last) c.addImport(last, path.text, header);
+  else if (last) c.addImport(last, path.text, header, alias?.namedChildren[0]?.text);
 }
 
 /** The called name: `foo` in `foo()` and `bar` in `a.b.bar()`. */

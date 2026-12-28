@@ -11,6 +11,7 @@ import { extractJavaEdges } from './java.js';
 import { extractKotlinEdges } from './kotlin.js';
 import { extractPhpEdges } from './php.js';
 import { extractPythonEdges } from './python.js';
+import { findRenames } from './renames.js';
 import { extractRubyEdges } from './ruby.js';
 import { extractRustEdges } from './rust.js';
 import { extractScalaEdges } from './scala.js';
@@ -55,9 +56,10 @@ export async function extractGraph(
   const tree = await parse(adapter.grammar, source);
   try {
     // The adapters share one grammar across several languages, so the caller's language wins.
+    const references = adapter.extract(tree.rootNode, path);
     const edges = [
-      ...adapter.extract(tree.rootNode, path),
-      ...extractInheritance(tree.rootNode, path, language),
+      ...references,
+      ...extractInheritance(tree.rootNode, path, language, findRenames(references)),
     ];
     // The sort is stable, so the edges of each kind keep their order within a line.
     return edges.map((edge) => ({ ...edge, language })).sort((a, b) => a.line - b.line);
@@ -77,6 +79,8 @@ export function edgesHash(edges: GraphEdge[]): string {
     e.from ?? null,
     e.fromParent ?? null,
     e.line,
+    // Only when present, so files without renamed imports keep the hash of older versions.
+    ...(e.alias === undefined ? [] : [e.alias]),
   ]);
   return createHash('sha256').update(JSON.stringify(stable)).digest('hex');
 }

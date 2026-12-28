@@ -1,6 +1,7 @@
 import type { Node } from 'web-tree-sitter';
 import type { Language } from '../language.js';
 import { EdgeCollector } from './collector.js';
+import type { FindRename } from './renames.js';
 import type { GraphEdge } from './types.js';
 
 /** One base type named by a declaration: its simple name and the node that gives its line. */
@@ -486,22 +487,52 @@ const TABLES: Partial<Record<Language, Table>> = {
   cpp: CPP,
 };
 
-function visit(node: Node, enclosing: string | undefined, table: Table, c: EdgeCollector): void {
+/** Whether a name is the tail of a path such as `ns.Base`, `a::Base` or `\N\Base`. */
+function isQualified(at: Node): boolean {
+  const before = at.tree.rootNode.text.slice(0, at.startIndex - at.tree.rootNode.startIndex);
+  return /(?:(?:\.|::)\s*|\\)$/.test(before);
+}
+
+/** The original name and module of a base written under the alias of a renamed import. */
+function originalBase({ target, at }: Base, findRename: FindRename) {
+  const renamed = findRename(target, at.startPosition.row + 1);
+  if (renamed?.module === undefined || isQualified(at)) return { target };
+  return { target: renamed.target, module: renamed.module };
+}
+
+interface Context {
+  table: Table;
+  findRename: FindRename;
+  collector: EdgeCollector;
+}
+
+function visit(node: Node, enclosing: string | undefined, context: Context): void {
+  const { table, findRename, collector } = context;
   const declaration = table[node.type];
   const name = declaration?.name(node);
   if (declaration && name) {
-    for (const { target, at } of declaration.bases(node)) {
-      c.addInherit(target, at, { from: name, ...(enclosing && { fromParent: enclosing }) });
+    for (const found of declaration.bases(node)) {
+      const { target, ...origin } = originalBase(found, findRename);
+      const scope = { from: name, ...(enclosing && { fromParent: enclosing }) };
+      collector.addInherit(target, found.at, { ...scope, ...origin });
     }
   }
-  for (const child of named(node)) visit(child, name ?? enclosing, table, c);
+  for (const child of named(node)) visit(child, name ?? enclosing, context);
 }
 
-/** Finds the types each type in a file extends, implements or mixes in. */
-export function extractInheritance(root: Node, path: string, language: Language): GraphEdge[] {
+/**
+ * Finds the types each type in a file extends, implements or mixes in. A base written under the
+ * alias of a renamed import is recorded under its original name.
+ */
+export function extractInheritance(
+  root: Node,
+  path: string,
+  language: Language,
+  findRename: FindRename,
+): GraphEdge[] {
   const table = TABLES[language];
   if (!table) return [];
   const collector = new EdgeCollector(path, language);
-  visit(root, undefined, table, collector);
+  visit(root, undefined, { table, findRename, collector });
   return collector.result();
 }

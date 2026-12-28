@@ -9,7 +9,7 @@ function lastSegment(path: string): string {
 
 /**
  * Records the names a `use` tree binds, with `prefix` as the path walked so far:
- * - `use a::b::C` -> `C`, and `use a::b::C as D` -> the alias `D`
+ * - `use a::b::C` -> `C`, and `use a::b::C as D` -> `C` with the alias `D`
  * - `use a::{b, c}` -> one import per leaf, and `use a::{self}` -> `a`
  * - `use a::*` -> `*`, since no single name is bound
  */
@@ -26,7 +26,11 @@ function addUse(node: Node, prefix: string, c: EdgeCollector): void {
     case 'use_as_clause': {
       const path = node.childForFieldName('path');
       const alias = node.childForFieldName('alias');
-      if (path && alias) c.addImport(alias.text, join(path.text), node);
+      if (!path || !alias) break;
+      const module = path.type === 'self' && prefix ? prefix : join(path.text);
+      // `as _` brings a trait into scope without giving it a name.
+      const name = alias.text === '_' ? undefined : alias.text;
+      c.addImport(lastSegment(module), module, node, name);
       break;
     }
     case 'use_wildcard':
