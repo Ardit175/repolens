@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Runtime } from '../runtime.js';
 import { SOURCES, seededRuntime } from './fixtures.js';
+import { extractGraph } from '../graph/index.js';
 import { InMemoryGraphStore } from '../graph/store.js';
 import type { GraphEdge } from '../graph/types.js';
 import {
@@ -203,6 +204,12 @@ describe('findReferences', () => {
     expect(text).toContain('References to "openDatabase" (3)');
     expect(text).toContain('src/auth.ts:1  import from "./db.js"');
     expect(text).toContain('src/auth.ts:3  call in AuthService.login');
+  });
+
+  it('names the alias of a renamed import', async () => {
+    const edges = await extractGraph('a.ts', 'typescript', "import { x as y } from './x.js';");
+    const text = await findReferences(await withEdges(edges), { name: 'x' });
+    expect(text).toContain('a.ts:1  import from "./x.js" as y');
   });
 
   it('describes top-level calls', async () => {
