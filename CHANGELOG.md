@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.30.0](https://github.com/Ardit175/repolens/compare/repolens-v0.29.0...repolens-v0.30.0) (2026-12-30)
+
+
+### Features
+
+* describe overrides in the MCP tools and the CLI help ([7bbe177](https://github.com/Ardit175/repolens/commit/7bbe1775112cbfb6feda148c5b2b3aa2ed85769b))
+* join C# partial classes and name overriding methods ([61b572a](https://github.com/Ardit175/repolens/commit/61b572accbf1cc7ada231e1149fccb6a792a6b60))
+* link types extended under a renamed import ([1fdeeb8](https://github.com/Ardit175/repolens/commit/1fdeeb8121ca63eb5e5d3bfcf60a584c2966656c))
+* name overriding methods in change impact and the review summary ([e5b776a](https://github.com/Ardit175/repolens/commit/e5b776a564eae0b8c45c625d7a7d0a4b4198ec24))
+* record renamed imports and the original base type in the graph ([1d980f7](https://github.com/Ardit175/repolens/commit/1d980f7e0eb17456d174e2757091e8874c2a9f6f))
+* record the parts of C# partial types in the symbol graph ([9ef75f2](https://github.com/Ardit175/repolens/commit/9ef75f2cac95281b3b8031c04ef4457b8cebcf24))
+* resolve renamed imports in the type tools ([28b3352](https://github.com/Ardit175/repolens/commit/28b33528cd5d5f028b617a2c88bf70bdebb5d1ce))
+* show the alias of a renamed import in find_references ([f5f3fa6](https://github.com/Ardit175/repolens/commit/f5f3fa6c7d2f4cdcaa3ab4134bd28a4338650ae1))
+* treat the parts of a C# partial class as one type ([b0a0e92](https://github.com/Ardit175/repolens/commit/b0a0e922de683ac12d56d884938df9a2d5e080c1))
+
+
+### Bug Fixes
+
+* read declarations behind nested annotations ([263a71a](https://github.com/Ardit175/repolens/commit/263a71a420d0ed5d2d92fa9b6ab7c73f131874c2))
+* stop counting a field value as a method implementation ([cbfebb5](https://github.com/Ardit175/repolens/commit/cbfebb54c9d758e550af7c5941dffc378505891c))
+
 ## [0.29.0](https://github.com/Ardit175/repolens/compare/repolens-v0.28.0...repolens-v0.29.0) (2026-12-27)
 
 
