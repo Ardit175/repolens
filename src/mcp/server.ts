@@ -224,13 +224,15 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     'change_impact',
     {
       description:
-        'Shows what a change to a file or one of its symbols can reach: the files that import it (up to depth levels), the files with types that directly extend or implement its types, and the files that call its symbols, grouped as direct, transitive, subtype and name-only. Name-only callers match by symbol name and may be unrelated.',
+        'Shows what a change to a file or one of its symbols can reach: the files that import it (up to depth levels), the files with types that directly extend or implement its types, the methods that override its methods, and the files that call its symbols, grouped as direct, transitive, subtype, override and name-only. Name-only callers match by symbol name and may be unrelated.',
       inputSchema: {
         path: z.string().min(1).describe('Path relative to the indexed root, e.g. "src/auth.ts"'),
         symbol: z
           .string()
           .optional()
-          .describe('Limit the call sites to one symbol of the file, e.g. "AuthService.login"'),
+          .describe(
+            'Limit the calls, subtypes and overrides to one symbol of the file, e.g. "AuthService.login"',
+          ),
         depth: z
           .number()
           .int()
@@ -563,7 +565,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     'review_summary',
     {
       description:
-        'One review page for a pending change (the working tree, or since the merge base with a branch): the changed symbols that other files call (most callers first), the changed types that other files extend or implement, the changed files ranked by how many files import them, and the test files to run. Use it before committing or when reviewing a branch. Reads git, so the server needs --root <path> or --watch <path>, and the index should be current (serve --watch). Calls match by name only. Test files are left out of the symbol lists unless includeTests is set, but changed test files are still listed under the tests to run.',
+        'One review page for a pending change (the working tree, or since the merge base with a branch): the changed symbols that other files call (most callers first), the changed types that other files extend or implement, the changed methods that other files override, the changed files ranked by how many files import them, and the test files to run. Use it before committing or when reviewing a branch. Reads git, so the server needs --root <path> or --watch <path>, and the index should be current (serve --watch). Calls match by name only. Test files are left out of the symbol lists unless includeTests is set, but changed test files are still listed under the tests to run.',
       inputSchema: {
         ref: z
           .string()
