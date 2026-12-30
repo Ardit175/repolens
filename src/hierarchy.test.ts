@@ -4,7 +4,7 @@ import { AmbiguousSymbolError, SymbolNotFoundError } from './context.js';
 import { InMemoryGraphStore } from './graph/store.js';
 import type { GraphEdge } from './graph/types.js';
 import {
-  directSubtypes,
+  createSubtypeFinder,
   formatTypeHierarchy,
   getTypeHierarchy,
   type HierarchyEntry,
@@ -112,21 +112,18 @@ const shapes: Project = {
   },
 };
 
-describe('directSubtypes', () => {
-  it('lists only direct subtypes, one list per type, reading only their edges', async () => {
+describe('createSubtypeFinder', () => {
+  it('stops at the depth and reads only the edges of the types it visits', async () => {
     const { store, graph } = await setup(shapes);
     const links = await loadFileLinks(store, graph);
     const find = vi.spyOn(graph, 'findEdges');
-    const lists = await directSubtypes(
-      store,
-      graph,
-      [
-        { path: 'src/shape.ts', name: 'Shape', startLine: 3 },
-        { path: 'src/disc.ts', name: 'Disc', startLine: 1 },
-      ],
-      links,
-    );
-    expect(lists.map(brief)).toEqual([[['Circle', 'src/circle.ts', 1, 'imported']], []]);
+    const finder = createSubtypeFinder(store, graph, links);
+    const shape = { path: 'src/shape.ts', name: 'Shape', startLine: 3 };
+    const disc = { path: 'src/disc.ts', name: 'Disc', startLine: 1 };
+    expect(brief(await finder.subtypes(shape, 1))).toEqual([
+      ['Circle', 'src/circle.ts', 1, 'imported'],
+    ]);
+    expect(await finder.subtypes(disc, 1)).toEqual([]);
     expect(find.mock.calls.map(([query]) => query.target)).toEqual(['Shape', 'Disc']);
   });
 
@@ -141,8 +138,11 @@ describe('directSubtypes', () => {
     const links = await loadFileLinks(store, graph);
     const removed = (name: string) =>
       ({ path: 'src/c.ts', name, startLine: 1, base: true }) as const;
-    const lists = await directSubtypes(store, graph, [removed('Gone'), removed('B')], links);
-    expect(lists.map(brief)).toEqual([[['A', 'src/a.ts', 1, 'name-only']], []]);
+    const finder = createSubtypeFinder(store, graph, links);
+    expect(brief(await finder.subtypes(removed('Gone'), 1))).toEqual([
+      ['A', 'src/a.ts', 1, 'name-only'],
+    ]);
+    expect(await finder.subtypes(removed('B'), 1)).toEqual([]);
   });
 });
 

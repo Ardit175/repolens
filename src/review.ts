@@ -17,10 +17,11 @@ import {
 } from './changes.js';
 import { qualify } from './context.js';
 import type { GraphStore } from './graph/types.js';
-import { directSubtypes, TYPE_KINDS } from './hierarchy.js';
+import { createSubtypeFinder, type SubtypeFinder } from './hierarchy.js';
 import { importerCounts } from './hubs.js';
-import { compare, loadFileLinks, type FileLinks } from './map/links.js';
+import { compare, loadFileLinks } from './map/links.js';
 import type { VectorStore } from './store/types.js';
+import { TYPE_KINDS } from './type-index.js';
 
 export interface ReviewSymbol {
   path: string;
@@ -158,29 +159,27 @@ async function changedTypes(store: VectorStore, files: ChangedFile[]): Promise<T
 /** The changed types that have direct subtypes in another file, the most widely extended first. */
 async function findExtendedTypes(
   store: VectorStore,
-  graph: GraphStore,
+  finder: SubtypeFinder,
   files: ChangedFile[],
-  links: FileLinks,
 ): Promise<ReviewExtendedType[]> {
-  const types = await changedTypes(store, files);
-  const found = await directSubtypes(store, graph, types, links);
-  return types
-    .map((type, index) => {
-      const outside = found[index]!.filter((entry) => entry.at.path !== type.path);
-      return {
-        ...type,
-        subtypes: new Set(outside.map((entry) => typeKey(entry.at.path, entry))).size,
-        subtypeFiles: new Set(outside.map((entry) => entry.at.path)).size,
-      };
-    })
-    .filter((type) => type.subtypes > 0)
-    .sort(
-      (a, b) =>
-        b.subtypeFiles - a.subtypeFiles ||
-        b.subtypes - a.subtypes ||
-        compare(a.path, b.path) ||
-        a.startLine - b.startLine,
-    );
+  const extended: ReviewExtendedType[] = [];
+  for (const type of await changedTypes(store, files)) {
+    const entries = await finder.subtypes(type, 1);
+    const outside = entries.filter((entry) => entry.at.path !== type.path);
+    if (outside.length === 0) continue;
+    extended.push({
+      ...type,
+      subtypes: new Set(outside.map((entry) => typeKey(entry.at.path, entry))).size,
+      subtypeFiles: new Set(outside.map((entry) => entry.at.path)).size,
+    });
+  }
+  return extended.sort(
+    (a, b) =>
+      b.subtypeFiles - a.subtypeFiles ||
+      b.subtypes - a.subtypes ||
+      compare(a.path, b.path) ||
+      a.startLine - b.startLine,
+  );
 }
 
 /**
@@ -252,7 +251,8 @@ export async function getReviewSummary(
     );
   const calledSymbols = called.slice(0, limit);
 
-  const extended = await findExtendedTypes(store, graph, changes.files, links);
+  const finder = createSubtypeFinder(store, graph, links);
+  const extended = await findExtendedTypes(store, finder, changes.files);
   const extendedTypes = extended.slice(0, limit);
   if (extended.length > extendedTypes.length) truncated = true;
 

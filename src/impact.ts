@@ -2,9 +2,10 @@ import type { SymbolKind } from './chunker/types.js';
 import { qualify } from './context.js';
 import { getFileDependencies } from './deps.js';
 import type { GraphStore } from './graph/types.js';
-import { directSubtypes, TYPE_KINDS, type HierarchyLink } from './hierarchy.js';
+import { createSubtypeFinder, type HierarchyLink, type SubtypeFinder } from './hierarchy.js';
 import { compare, loadFileLinks, type FileLinks } from './map/links.js';
 import type { VectorStore } from './store/types.js';
+import { TYPE_KINDS } from './type-index.js';
 
 export type ImpactLink = 'direct' | 'transitive' | 'subtype' | 'name-only';
 
@@ -147,25 +148,16 @@ interface Subtypes {
  * classes of one Java package.
  */
 async function findSubtypes(
-  store: VectorStore,
-  graph: GraphStore,
+  finder: SubtypeFinder,
   path: string,
   definitions: Definition[],
-  links: FileLinks,
 ): Promise<Subtypes> {
   const types = definitions.filter((d) => TYPE_KINDS.has(d.kind));
-  const refs = types.map((d) => ({
-    path,
-    name: d.name,
-    ...(d.parent !== undefined ? { parent: d.parent } : {}),
-    startLine: d.startLine,
-  }));
-  const found = await directSubtypes(store, graph, refs, links);
   const result: Subtypes = { byFile: new Map(), bySymbol: new Map() };
   const seen = new Set<string>();
-  for (const [index, entries] of found.entries()) {
-    const symbol = types[index]!.qualified;
-    for (const entry of entries) {
+  for (const type of types) {
+    const symbol = type.qualified;
+    for (const entry of await finder.subtypes({ ...type, path }, 1)) {
       const { path: file, line } = entry.at;
       const name = qualify(entry);
       const key = `${file}\n${line}\n${symbol}\n${name}`;
@@ -234,7 +226,8 @@ export async function getChangeImpact(
     if (definitions.length === 0) throw unknownSymbol(symbol, start, all);
   }
 
-  const inherited = await findSubtypes(store, graph, start, definitions, fileLinks);
+  const finder = createSubtypeFinder(store, graph, fileLinks);
+  const inherited = await findSubtypes(finder, start, definitions);
   let truncated = deps.truncated;
   const sitesByFile = new Map<string, ImpactCallSite[]>();
   const seen = new Set<string>();
