@@ -161,7 +161,7 @@ export async function getFileBrief(
   const impact = await getChangeImpact(
     store,
     graph,
-    { path: input.path, depth, unbounded: true },
+    { path: input.path, depth, unbounded: true, skipOverrides: true },
     links,
   );
   const start = impact.path;

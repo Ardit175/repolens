@@ -36,6 +36,11 @@ export class EdgeCollector {
     this.add('inherit', target, at, scope);
   }
 
+  /** `target` is the full name shared by all parts of a type, `scope.from` its simple name. */
+  addPartial(target: string, at: Node, scope: Scope & { from: string }): void {
+    this.add('partial', target, at, scope);
+  }
+
   private add(
     kind: EdgeKind,
     target: string,

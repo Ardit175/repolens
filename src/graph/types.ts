@@ -1,6 +1,6 @@
 import type { Language } from '../language.js';
 
-export type EdgeKind = 'import' | 'call' | 'inherit';
+export type EdgeKind = 'import' | 'call' | 'inherit' | 'partial';
 
 /**
  * One reference found in a source file. Targets are matched by name only: repolens does not
@@ -17,6 +17,8 @@ export interface GraphEdge {
    * Calls: the called function or method name, without the receiver (`foo` for `a.b.foo()`).
    * Inherits: the simple name of the base type (`Base` for `extends ns.Base<T>`), or the original
    * name when the file extends a renamed import (`A` for `import { A as B }` and `extends B`).
+   * Partials: the full name of the C# partial type that the declaration is one part of, such as
+   * `global::Shop.Order` (`` global::Shop.Order`1 `` for `Order<T>`), equal for all its parts.
    */
   target: string;
   /**
@@ -29,6 +31,7 @@ export interface GraphEdge {
   /**
    * Calls: name of the symbol that contains the call, absent for top-level code.
    * Inherits: name of the type that extends or implements `target`, always set.
+   * Partials: simple name of the declared type, always set.
    */
   from?: string;
   /** Name of the class or type that contains `from`, when there is one. */

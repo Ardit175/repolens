@@ -224,7 +224,7 @@ export async function getAffectedTests(
       impact = await getChangeImpact(
         store,
         graph,
-        { path: requested, depth, unbounded: true },
+        { path: requested, depth, unbounded: true, skipOverrides: true },
         links,
       );
     } catch (error) {

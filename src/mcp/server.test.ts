@@ -336,6 +336,14 @@ describe('repolens MCP server', () => {
     const up = await call('method_implementations', { name: 'Sso.login' });
     expect(up.text).toContain('Overrides (1):');
     expect(up.text).toContain('AuthService.login  src/auth.ts');
+    const impact = await call('change_impact', {
+      path: 'src/auth.ts',
+      symbol: 'AuthService.login',
+    });
+    expect(impact.isError).toBe(false);
+    expect(impact.text).toContain(
+      'line 3  Sso.login overrides or implements AuthService.login  (imported)',
+    );
   });
 
   it('method_implementations reports bad input as errors', async () => {

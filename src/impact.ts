@@ -2,11 +2,13 @@ import type { SymbolKind } from './chunker/types.js';
 import { qualify } from './context.js';
 import { getFileDependencies } from './deps.js';
 import type { GraphStore } from './graph/types.js';
-import { directSubtypes, TYPE_KINDS, type HierarchyLink } from './hierarchy.js';
+import { createSubtypeFinder, type HierarchyLink, type SubtypeFinder } from './hierarchy.js';
 import { compare, loadFileLinks, type FileLinks } from './map/links.js';
+import { createOverrideFinder, type FindOverrides } from './overrides.js';
 import type { VectorStore } from './store/types.js';
+import { TYPE_KINDS } from './type-index.js';
 
-export type ImpactLink = 'direct' | 'transitive' | 'subtype' | 'name-only';
+export type ImpactLink = 'direct' | 'transitive' | 'subtype' | 'override' | 'name-only';
 
 export interface ImpactSymbol {
   name: string;
@@ -18,6 +20,8 @@ export interface ImpactSymbol {
   callSites: number;
   /** Types in other files that directly extend or implement this one; 0 for anything but a type. */
   subtypes: number;
+  /** Methods in other files that implement or override this one; 0 for anything but a method. */
+  overrides: number;
 }
 
 export interface ImpactSubtype {
@@ -27,6 +31,17 @@ export interface ImpactSubtype {
   name: string;
   /** Line of the file where the relation is written. */
   line: number;
+  link: HierarchyLink;
+}
+
+export interface ImpactOverride {
+  /** Qualified name of the changed method that is implemented or overridden. */
+  symbol: string;
+  /** Qualified name of the method in the subtype. */
+  name: string;
+  line: number;
+  /** Inheritance steps from the changed method's type, 1 for a direct subtype. */
+  depth: number;
   link: HierarchyLink;
 }
 
@@ -44,7 +59,8 @@ export interface ImpactedFile {
   /**
    * `direct` and `transitive` files import the start file within the requested depth.
    * The others do not: `subtype` files hold a type that directly extends or implements one of
-   * its types, and `name-only` files only call a symbol of it by name.
+   * its types, `override` files only hold a method that overrides one of its methods, and
+   * `name-only` files only call a symbol of it by name.
    */
   link: ImpactLink;
   /** Importers only: 1 for a direct import, 2 for an import through one other file, and so on. */
@@ -55,6 +71,8 @@ export interface ImpactedFile {
   calls: ImpactCallSite[];
   /** Direct subtypes of the start file's types written in this file, ordered by line. */
   subtypes: ImpactSubtype[];
+  /** Methods in this file that implement or override the start file's methods, ordered by line. */
+  overrides: ImpactOverride[];
 }
 
 export interface ChangeImpact {
@@ -68,9 +86,11 @@ export interface ChangeImpact {
     direct: number;
     transitive: number;
     subtypeOnly: number;
+    overrideOnly: number;
     nameOnly: number;
     callSites: number;
     subtypes: number;
+    overrides: number;
   };
   /** True when files or call sites were left out because of a limit. */
   truncated: boolean;
@@ -86,6 +106,8 @@ export interface ChangeImpactInput {
    * MAX_CALL_EDGES limit can still set `truncated`. For callers that filter the list themselves.
    */
   unbounded?: boolean;
+  /** Leave `overrides` empty, for callers that do not report them and look up many files. */
+  skipOverrides?: boolean;
 }
 
 export const DEFAULT_IMPACT_DEPTH = 1;
@@ -102,7 +124,7 @@ const IMPACT_NOTE =
 /** Raised when the requested symbol is not defined in the file. */
 export class UnknownSymbolError extends Error {}
 
-interface Definition extends Omit<ImpactSymbol, 'callSites' | 'subtypes'> {
+interface Definition extends Omit<ImpactSymbol, 'callSites' | 'subtypes' | 'overrides'> {
   qualified: string;
 }
 
@@ -147,25 +169,16 @@ interface Subtypes {
  * classes of one Java package.
  */
 async function findSubtypes(
-  store: VectorStore,
-  graph: GraphStore,
+  finder: SubtypeFinder,
   path: string,
   definitions: Definition[],
-  links: FileLinks,
 ): Promise<Subtypes> {
   const types = definitions.filter((d) => TYPE_KINDS.has(d.kind));
-  const refs = types.map((d) => ({
-    path,
-    name: d.name,
-    ...(d.parent !== undefined ? { parent: d.parent } : {}),
-    startLine: d.startLine,
-  }));
-  const found = await directSubtypes(store, graph, refs, links);
   const result: Subtypes = { byFile: new Map(), bySymbol: new Map() };
   const seen = new Set<string>();
-  for (const [index, entries] of found.entries()) {
-    const symbol = types[index]!.qualified;
-    for (const entry of entries) {
+  for (const type of types) {
+    const symbol = type.qualified;
+    for (const entry of await finder.subtypes({ ...type, path }, 1)) {
       const { path: file, line } = entry.at;
       const name = qualify(entry);
       const key = `${file}\n${line}\n${symbol}\n${name}`;
@@ -183,22 +196,59 @@ async function findSubtypes(
   return result;
 }
 
-function linkOf(importDepth: number | undefined, subtypes: ImpactSubtype[]): ImpactLink {
+interface Overrides {
+  byFile: Map<string, ImpactOverride[]>;
+  /** Number of overrides per qualified name of the overridden method. */
+  bySymbol: Map<string, number>;
+}
+
+/** The methods outside `path` that implement or override the methods in `definitions`. */
+async function collectOverrides(
+  find: FindOverrides,
+  path: string,
+  definitions: Definition[],
+): Promise<Overrides> {
+  const result: Overrides = { byFile: new Map(), bySymbol: new Map() };
+  for (const definition of definitions) {
+    const symbol = definition.qualified;
+    // Overloads share a name, and every one of them finds the same overrides.
+    if (result.bySymbol.has(symbol)) continue;
+    const found = await find({ ...definition, path });
+    result.bySymbol.set(symbol, found.length);
+    for (const { path: file, name, startLine, depth, link } of found) {
+      const listed = result.byFile.get(file) ?? [];
+      listed.push({ symbol, name, line: startLine, depth, link });
+      result.byFile.set(file, listed);
+    }
+  }
+  for (const listed of result.byFile.values()) {
+    listed.sort((a, b) => a.line - b.line || compare(a.symbol, b.symbol));
+  }
+  return result;
+}
+
+function linkOf(
+  importDepth: number | undefined,
+  subtypes: ImpactSubtype[],
+  overrides: ImpactOverride[],
+): ImpactLink {
   if (importDepth !== undefined) return importDepth === 1 ? 'direct' : 'transitive';
-  return subtypes.length > 0 ? 'subtype' : 'name-only';
+  if (subtypes.length > 0) return 'subtype';
+  return overrides.length > 0 ? 'override' : 'name-only';
 }
 
 const LINK_ORDER: Record<ImpactLink, number> = {
   direct: 0,
   transitive: 1,
   subtype: 2,
-  'name-only': 3,
+  override: 3,
+  'name-only': 4,
 };
 
 /**
  * What a change to `path` (or to one symbol in it) can reach: the files that import it, up to
- * `depth` levels, the files that directly extend or implement its types, and the files that call
- * its symbols by name. Call targets are names only, so `name-only` callers may be unrelated
+ * `depth` levels, the files that directly extend or implement its types, the files with methods
+ * that override its methods, and the files that call its symbols by name. Call targets are names only, so `name-only` callers may be unrelated
  * functions that happen to share a name. Deeper subtypes are left to `type_hierarchy`.
  */
 export async function getChangeImpact(
@@ -234,7 +284,13 @@ export async function getChangeImpact(
     if (definitions.length === 0) throw unknownSymbol(symbol, start, all);
   }
 
-  const inherited = await findSubtypes(store, graph, start, definitions, fileLinks);
+  const finder = createSubtypeFinder(store, graph, fileLinks);
+  const inherited = await findSubtypes(finder, start, definitions);
+  const overridden = await collectOverrides(
+    createOverrideFinder(store, finder, fileLinks),
+    start,
+    input.skipOverrides === true ? [] : definitions,
+  );
   let truncated = deps.truncated;
   const sitesByFile = new Map<string, ImpactCallSite[]>();
   const seen = new Set<string>();
@@ -270,30 +326,40 @@ export async function getChangeImpact(
       endLine: definition.endLine,
       callSites,
       subtypes: inherited.bySymbol.get(definition.qualified) ?? 0,
+      overrides: overridden.bySymbol.get(definition.qualified) ?? 0,
     });
   }
 
   const importers = new Map(deps.importers.map((entry) => [entry.path, entry]));
-  const paths = new Set([...importers.keys(), ...sitesByFile.keys(), ...inherited.byFile.keys()]);
+  const paths = new Set([
+    ...importers.keys(),
+    ...sitesByFile.keys(),
+    ...inherited.byFile.keys(),
+    ...overridden.byFile.keys(),
+  ]);
   const all: ImpactedFile[] = [...paths].map((file) => {
     const importer = importers.get(file);
     const calls = (sitesByFile.get(file) ?? []).sort(
       (a, b) => a.line - b.line || compare(a.symbol, b.symbol),
     );
     const subtypes = inherited.byFile.get(file) ?? [];
+    const overrides = overridden.byFile.get(file) ?? [];
     return {
       path: file,
-      link: linkOf(importer?.depth, subtypes),
+      link: linkOf(importer?.depth, subtypes, overrides),
       ...(importer !== undefined ? { importDepth: importer.depth } : {}),
       ...(importer !== undefined && importer.depth > 1 ? { via: importer.via } : {}),
       calls,
       subtypes,
+      overrides,
     };
   });
+  const relations = (file: ImpactedFile) =>
+    file.calls.length + file.subtypes.length + file.overrides.length;
   all.sort(
     (a, b) =>
       LINK_ORDER[a.link] - LINK_ORDER[b.link] ||
-      b.calls.length + b.subtypes.length - (a.calls.length + a.subtypes.length) ||
+      relations(b) - relations(a) ||
       compare(a.path, b.path),
   );
 
@@ -301,9 +367,11 @@ export async function getChangeImpact(
     direct: all.filter((f) => f.link === 'direct').length,
     transitive: all.filter((f) => f.link === 'transitive').length,
     subtypeOnly: all.filter((f) => f.link === 'subtype').length,
+    overrideOnly: all.filter((f) => f.link === 'override').length,
     nameOnly: all.filter((f) => f.link === 'name-only').length,
     callSites: symbols.reduce((total, s) => total + s.callSites, 0),
     subtypes: all.reduce((total, f) => total + f.subtypes.length, 0),
+    overrides: all.reduce((total, f) => total + f.overrides.length, 0),
   };
   const cut = input.unbounded !== true && all.length > MAX_IMPACT_FILES;
   if (cut) truncated = true;
@@ -326,13 +394,14 @@ function describeSymbol(symbol: ImpactSymbol): string {
   const name = symbol.parent !== undefined ? `${symbol.parent}.${symbol.name}` : symbol.name;
   const lines = `lines ${symbol.startLine}-${symbol.endLine}`;
   const subtypes = symbol.subtypes > 0 ? `, ${plural(symbol.subtypes, 'subtype')}` : '';
-  return `  ${name} (${symbol.kind}) ${lines}  ${plural(symbol.callSites, 'call site')}${subtypes}`;
+  const overrides = symbol.overrides > 0 ? `, ${plural(symbol.overrides, 'override')}` : '';
+  return `  ${name} (${symbol.kind}) ${lines}  ${plural(symbol.callSites, 'call site')}${subtypes}${overrides}`;
 }
 
 function describeLink(file: ImpactedFile): string {
   if (file.link === 'direct') return 'direct import';
   if (file.link === 'name-only') return 'name-only caller';
-  if (file.link === 'subtype') return 'subtype';
+  if (file.link === 'subtype' || file.link === 'override') return file.link;
   return `transitive (depth ${file.importDepth} via ${file.via})`;
 }
 
@@ -350,10 +419,16 @@ function describeSubtype(subtype: ImpactSubtype): string {
   return `    line ${subtype.line}  ${subtype.name} extends or implements ${subtype.symbol}  (${subtype.link})`;
 }
 
+function describeOverride(override: ImpactOverride): string {
+  const depth = override.depth > 1 ? `, depth ${override.depth}` : '';
+  return `    line ${override.line}  ${override.name} overrides or implements ${override.symbol}  (${override.link}${depth})`;
+}
+
 /** Renders a change impact as text for the terminal and for MCP clients. */
 export function formatChangeImpact(impact: ChangeImpact): string {
   const { counts } = impact;
-  const total = counts.direct + counts.transitive + counts.subtypeOnly + counts.nameOnly;
+  const total =
+    counts.direct + counts.transitive + counts.subtypeOnly + counts.overrideOnly + counts.nameOnly;
   const lines = [
     impact.symbol === undefined ? impact.path : `${impact.path}  (symbol: ${impact.symbol})`,
     `Symbols (${impact.symbols.length}):`,
@@ -366,16 +441,19 @@ export function formatChangeImpact(impact: ChangeImpact): string {
       plural(counts.direct, 'direct importer'),
       `${counts.transitive} transitive`,
       ...(counts.subtypeOnly > 0 ? [`${counts.subtypeOnly} subtype only`] : []),
+      ...(counts.overrideOnly > 0 ? [`${counts.overrideOnly} override only`] : []),
       plural(counts.nameOnly, 'name-only caller'),
     ];
     const subtypes = counts.subtypes > 0 ? `, ${plural(counts.subtypes, 'subtype')}` : '';
+    const overrides = counts.overrides > 0 ? `, ${plural(counts.overrides, 'override')}` : '';
     lines.push(
-      `Affected files (${total}): ${parts.join(', ')}; ${plural(counts.callSites, 'call site')}${subtypes}`,
+      `Affected files (${total}): ${parts.join(', ')}; ${plural(counts.callSites, 'call site')}${subtypes}${overrides}`,
     );
     for (const file of impact.files) {
       lines.push(
         `  ${file.path}  ${describeLink(file)}`,
         ...file.subtypes.map(describeSubtype),
+        ...file.overrides.map(describeOverride),
         ...file.calls.map(describeCall),
       );
     }

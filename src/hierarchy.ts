@@ -1,10 +1,11 @@
 import type { Chunk, SymbolKind } from './chunker/types.js';
-import { checkRange, qualify, resolveDefinition, splitName } from './context.js';
+import { checkRange, qualify } from './context.js';
 import { normalisePath } from './deps.js';
 import type { GraphEdge, GraphStore } from './graph/types.js';
 import type { Language } from './language.js';
 import { compare, EDGE_LIMIT, loadFileLinks, type FileLinks } from './map/links.js';
 import type { VectorStore } from './store/types.js';
+import { createTypeIndex, resolveType, type TypeIndex, type TypeRef } from './type-index.js';
 
 export type HierarchyDirection = 'supertypes' | 'subtypes' | 'both';
 
@@ -34,6 +35,8 @@ export interface HierarchyType {
   language: Language | 'unknown';
   startLine: number;
   endLine: number;
+  /** The other parts of a C# partial type, absent for every other type. */
+  otherParts?: { path: string; startLine: number; endLine: number }[];
 }
 
 export interface HierarchyEntry {
@@ -73,17 +76,13 @@ export const MAX_HIERARCHY_LIMIT = 200;
 
 /** Import levels searched for a type name, enough to pass through barrel re-exports. */
 const IMPORT_LEVELS = 3;
-const FIND_LIMIT = 1000;
-export const TYPE_KINDS: ReadonlySet<SymbolKind> = new Set(['class', 'interface', 'type', 'enum']);
+const MAX_PARTS_LISTED = 10;
 const LINK_RANK: Record<HierarchyLink, number> = {
   'same-file': 0,
   imported: 1,
   'name-only': 2,
   external: 3,
 };
-
-/** What it takes to recognise a type. `base` marks one that was removed from the index. */
-export type TypeRef = Pick<Chunk, 'path' | 'name' | 'parent' | 'startLine'> & { base?: true };
 
 interface Resolution {
   link: HierarchyLink;
@@ -97,7 +96,7 @@ interface ResolveOptions {
   module?: string | undefined;
 }
 
-type Resolve = (
+export type Resolve = (
   typeName: string,
   fromPath: string,
   options?: ResolveOptions,
@@ -113,8 +112,9 @@ interface Step {
 
 type Expand = (type: TypeRef) => Promise<Step[]>;
 
-function identity(chunk: TypeRef): string {
-  return `${chunk.path}:${qualify(chunk)}:${chunk.startLine}`;
+interface Lookup {
+  types: TypeIndex;
+  resolve: Resolve;
 }
 
 const importKey = (path: string, module: string) => `${path}\n${module}`;
@@ -132,33 +132,32 @@ function importsByFile(links: FileLinks): Map<string, Set<string>> {
   return imports;
 }
 
+/** Keeps the first chunk of each type, so the parts of a partial type count once. */
+function firstPerId(chunks: Chunk[], idOf: (chunk: Chunk) => string): Chunk[] {
+  const first = new Map<string, Chunk>();
+  for (const chunk of chunks) if (!first.has(idOf(chunk))) first.set(idOf(chunk), chunk);
+  return [...first.values()];
+}
+
 /**
  * The one place a type name is tied to definitions, for both ends of every edge. A definition in
  * the same file wins, then the nearest one reached through imports, then every other one by name.
  * A renamed import never means a type of the same file, and only its own module is followed, since
- * a file often renames an import exactly because it has another type with that name.
+ * a file often renames an import exactly because it has another type with that name. A partial type
+ * is one definition, shown by the part in the same file if there is one, else by its first part.
  */
-function createResolver(store: VectorStore, links: FileLinks): Resolve {
+function createResolver(typesNamed: TypeIndex, links: FileLinks): Resolve {
   const imports = importsByFile(links);
-  const cache = new Map<string, Chunk[]>();
-  const typesNamed = async (name: string): Promise<Chunk[]> => {
-    let types = cache.get(name);
-    if (types === undefined) {
-      types = (await store.findChunks({ name, limit: FIND_LIMIT })).filter((chunk) =>
-        TYPE_KINDS.has(chunk.kind),
-      );
-      cache.set(name, types);
-    }
-    return types;
-  };
   return async (typeName, fromPath, { except, module } = {}) => {
-    const excluded = except === undefined ? undefined : identity(except);
-    const types = (await typesNamed(typeName)).filter(
-      (chunk) => identity(chunk) !== excluded && (module === undefined || chunk.path !== fromPath),
+    const { chunks, idOf } = await typesNamed(typeName);
+    const excluded = except === undefined ? undefined : idOf(except);
+    const types = chunks.filter(
+      (chunk) => idOf(chunk) !== excluded && (module === undefined || chunk.path !== fromPath),
     );
+    const onePerType = (found: Chunk[]) => firstPerId(found, idOf);
     if (types.length === 0) return { link: 'external', definitions: [] };
     const local = types.filter((chunk) => chunk.path === fromPath);
-    if (local.length > 0) return { link: 'same-file', definitions: local };
+    if (local.length > 0) return { link: 'same-file', definitions: onePerType(local) };
     const seen = new Set([fromPath]);
     let frontier = [module === undefined ? fromPath : importKey(fromPath, module)];
     for (let level = 1; level <= IMPORT_LEVELS && frontier.length > 0; level++) {
@@ -172,10 +171,10 @@ function createResolver(store: VectorStore, links: FileLinks): Resolve {
       }
       const reached = new Set(next);
       const imported = types.filter((chunk) => reached.has(chunk.path));
-      if (imported.length > 0) return { link: 'imported', definitions: imported };
+      if (imported.length > 0) return { link: 'imported', definitions: onePerType(imported) };
       frontier = next;
     }
-    return { link: 'name-only', definitions: types };
+    return { link: 'name-only', definitions: onePerType(types) };
   };
 }
 
@@ -186,9 +185,9 @@ function narrowByParent(resolution: Resolution, edge: GraphEdge): Chunk[] {
   return matching.length > 0 ? matching : resolution.definitions;
 }
 
-function definitionStep(chunk: Chunk, link: HierarchyLink, edge: GraphEdge): Step {
+function definitionStep(key: string, chunk: Chunk, link: HierarchyLink, edge: GraphEdge): Step {
   return {
-    key: identity(chunk),
+    key,
     chunk,
     entry: {
       name: chunk.name,
@@ -218,14 +217,15 @@ function groupBy(edges: GraphEdge[], key: (edge: GraphEdge) => string | undefine
 
 /** Base types of `type`: the edges it is the subtype of, each target resolved to its definitions. */
 async function supertypeSteps(
-  resolve: Resolve,
-  byFrom: Map<string, GraphEdge[]>,
+  { types, resolve }: Lookup,
+  edges: GraphEdge[],
   type: TypeRef,
 ): Promise<Step[]> {
   const steps: Step[] = [];
-  for (const edge of byFrom.get(type.name) ?? []) {
+  const { idOf } = await types(type.name);
+  for (const edge of edges) {
     const subtype = narrowByParent(await resolve(type.name, edge.path), edge);
-    if (!subtype.some((chunk) => identity(chunk) === identity(type))) continue;
+    if (!subtype.some((chunk) => idOf(chunk) === idOf(type))) continue;
     // A type never extends itself, so `class Error extends lib.Error` looks past its own chunk.
     const base = await resolve(edge.target, edge.path, {
       except: type,
@@ -242,19 +242,23 @@ async function supertypeSteps(
         },
       });
     }
-    for (const chunk of base.definitions) steps.push(definitionStep(chunk, base.link, edge));
+    const bases = await types(edge.target);
+    for (const chunk of base.definitions) {
+      steps.push(definitionStep(bases.idOf(chunk), chunk, base.link, edge));
+    }
   }
   return steps;
 }
 
 /** Types that extend or implement `type`: edges whose base name resolves to it from where they are. */
 async function subtypeSteps(
-  resolve: Resolve,
-  byTarget: Map<string, GraphEdge[]>,
+  { types, resolve }: Lookup,
+  edges: GraphEdge[],
   type: TypeRef,
 ): Promise<Step[]> {
   const steps: Step[] = [];
-  const wanted = identity(type);
+  const { idOf } = await types(type.name);
+  const wanted = idOf(type);
   const linkTo = async (edge: GraphEdge, subtype?: Chunk): Promise<HierarchyLink | undefined> => {
     const base = await resolve(edge.target, edge.path, {
       except: subtype,
@@ -262,14 +266,16 @@ async function subtypeSteps(
     });
     // A removed type has no definition left, so its subtypes are the ones whose base is now missing.
     if (type.base === true) return base.definitions.length === 0 ? 'name-only' : undefined;
-    return base.definitions.some((chunk) => identity(chunk) === wanted) ? base.link : undefined;
+    return base.definitions.some((chunk) => idOf(chunk) === wanted) ? base.link : undefined;
   };
-  for (const edge of byTarget.get(type.name) ?? []) {
+  for (const edge of edges) {
     if (edge.from === undefined) continue;
     const subtypes = narrowByParent(await resolve(edge.from, edge.path), edge);
     for (const chunk of subtypes) {
       const link = await linkTo(edge, chunk);
-      if (link !== undefined) steps.push(definitionStep(chunk, link, edge));
+      if (link === undefined) continue;
+      const key = (await types(edge.from)).idOf(chunk);
+      steps.push(definitionStep(key, chunk, link, edge));
     }
     if (subtypes.length > 0) continue;
     const link = await linkTo(edge);
@@ -306,9 +312,14 @@ function compareEntries(a: HierarchyEntry, b: HierarchyEntry): number {
  * Breadth first over one direction, by definition rather than name. Each type is listed once, at
  * its smallest depth and by its strongest link, which also ends cycles.
  */
-async function walk(start: TypeRef, maxDepth: number, expand: Expand): Promise<HierarchyEntry[]> {
+async function walk(
+  types: TypeIndex,
+  start: TypeRef,
+  maxDepth: number,
+  expand: Expand,
+): Promise<HierarchyEntry[]> {
   const entries: HierarchyEntry[] = [];
-  const seen = new Set([identity(start)]);
+  const seen = new Set([(await types(start.name)).idOf(start)]);
   let frontier = [start];
   for (let depth = 1; depth <= maxDepth && frontier.length > 0; depth++) {
     const level: Step[] = [];
@@ -342,6 +353,7 @@ export async function loadTypeRelations(
   store: VectorStore,
   graph: GraphStore,
   links?: FileLinks,
+  types: TypeIndex = createTypeIndex(store, graph),
 ): Promise<TypeRelations> {
   const edges = await graph.findEdges({ kind: 'inherit', limit: EDGE_LIMIT });
   if (edges.length === 0) {
@@ -351,38 +363,73 @@ export async function loadTypeRelations(
       subtypes: () => Promise.resolve([]),
     };
   }
-  const resolve = createResolver(store, links ?? (await loadFileLinks(store, graph)));
+  const resolve = createResolver(types, links ?? (await loadFileLinks(store, graph)));
+  const lookup = { types, resolve };
   const byFrom = groupBy(edges, (edge) => edge.from);
   const byTarget = groupBy(edges, (edge) => edge.target);
   return {
     indexed: true,
-    supertypes: (type, depth) => walk(type, depth, (t) => supertypeSteps(resolve, byFrom, t)),
-    subtypes: (type, depth) => walk(type, depth, (t) => subtypeSteps(resolve, byTarget, t)),
+    supertypes: (type, depth) =>
+      walk(types, type, depth, (t) => supertypeSteps(lookup, byFrom.get(t.name) ?? [], t)),
+    subtypes: (type, depth) =>
+      walk(types, type, depth, (t) => subtypeSteps(lookup, byTarget.get(t.name) ?? [], t)),
   };
 }
 
+/** Finds subtypes by reading only the edges that name a visited type. */
+export interface SubtypeFinder {
+  types: TypeIndex;
+  resolve: Resolve;
+  subtypes(type: TypeRef, depth: number): Promise<HierarchyEntry[]>;
+}
+
 /**
- * The types that extend or implement each of `types` directly, in the order of `types`. Only the
- * edges that name one of them are read, so it is cheap to ask for the types of a changed file.
+ * For callers that start from the types of a changed file: most of those have no subtypes, so it is
+ * cheaper to ask for the edges of each one than to read all inherit edges.
  */
-export async function directSubtypes(
+export function createSubtypeFinder(
   store: VectorStore,
   graph: GraphStore,
-  types: readonly TypeRef[],
   links: FileLinks,
-): Promise<HierarchyEntry[][]> {
-  const byTarget = new Map<string, GraphEdge[]>();
-  for (const target of new Set(types.map((type) => type.name))) {
-    const edges = await graph.findEdges({ kind: 'inherit', target, limit: EDGE_LIMIT });
-    if (edges.length > 0) byTarget.set(target, edges);
-  }
-  if (byTarget.size === 0) return types.map(() => []);
-  const resolve = createResolver(store, links);
-  const found: HierarchyEntry[][] = [];
-  for (const type of types) {
-    found.push(await walk(type, 1, (t) => subtypeSteps(resolve, byTarget, t)));
-  }
-  return found;
+): SubtypeFinder {
+  const types = createTypeIndex(store, graph);
+  const resolve = createResolver(types, links);
+  const cache = new Map<string, Promise<GraphEdge[]>>();
+  const edgesTo = (target: string): Promise<GraphEdge[]> => {
+    const known =
+      cache.get(target) ?? graph.findEdges({ kind: 'inherit', target, limit: EDGE_LIMIT });
+    cache.set(target, known);
+    return known;
+  };
+  return {
+    types,
+    resolve,
+    async subtypes(type, depth) {
+      if ((await edgesTo(type.name)).length === 0) return [];
+      return walk(types, type, depth, async (t) =>
+        subtypeSteps({ types, resolve }, await edgesTo(t.name), t),
+      );
+    },
+  };
+}
+
+/** Describes a type by one of its chunks, with the places of its other parts if it is partial. */
+export async function describeType(types: TypeIndex, chunk: Chunk): Promise<HierarchyType> {
+  const { path, name, parent, kind, language, startLine, endLine } = chunk;
+  const otherParts = (await types(name))
+    .partsOf(chunk)
+    .filter((part) => part.path !== path || part.startLine !== startLine)
+    .map((part) => ({ path: part.path, startLine: part.startLine, endLine: part.endLine }));
+  return {
+    path,
+    name,
+    ...(parent === undefined ? {} : { parent }),
+    kind,
+    language,
+    startLine,
+    endLine,
+    ...(otherParts.length === 0 ? {} : { otherParts }),
+  };
 }
 
 /**
@@ -404,26 +451,14 @@ export async function getTypeHierarchy(
   checkRange('limit', limit, MAX_HIERARCHY_LIMIT);
   const requestedPath = input.path === undefined ? '' : normalisePath(input.path);
 
-  const { chunk } = await resolveDefinition(
-    store,
-    splitName(name),
-    requestedPath === '' ? undefined : requestedPath,
-    TYPE_KINDS,
-  );
-  const relations = await loadTypeRelations(store, graph, input.links);
+  const types = createTypeIndex(store, graph);
+  const chunk = await resolveType(store, types, name, requestedPath || undefined);
+  const relations = await loadTypeRelations(store, graph, input.links, types);
   const supertypes = direction === 'subtypes' ? [] : await relations.supertypes(chunk, depth);
   const subtypes = direction === 'supertypes' ? [] : await relations.subtypes(chunk, depth);
 
   return {
-    type: {
-      path: chunk.path,
-      name: chunk.name,
-      ...(chunk.parent === undefined ? {} : { parent: chunk.parent }),
-      kind: chunk.kind,
-      language: chunk.language,
-      startLine: chunk.startLine,
-      endLine: chunk.endLine,
-    },
+    type: await describeType(types, chunk),
     direction,
     depth,
     supertypes: supertypes.slice(0, limit),
@@ -438,6 +473,16 @@ const HIERARCHY_NOTE =
   'Types are matched by name, so name-only links may be another type with that name.';
 export const NO_INHERITANCE_NOTE =
   'The index has no inheritance data, so relatives of this type cannot be listed. If it was built by an older version, run `repolens index` again.';
+
+/** The line that lists the other parts of a partial type; nothing for every other type. */
+export function describeOtherParts({ otherParts = [] }: HierarchyType): string[] {
+  if (otherParts.length === 0) return [];
+  const listed = otherParts
+    .slice(0, MAX_PARTS_LISTED)
+    .map((part) => `${part.path}:${part.startLine}-${part.endLine}`);
+  const more = otherParts.length > listed.length ? `, ... (${otherParts.length} in total)` : '';
+  return [`Other parts of this partial type: ${listed.join(', ')}${more}`];
+}
 
 function describeEntry(entry: HierarchyEntry): string {
   const kind = entry.kind === undefined ? '' : ` (${entry.kind})`;
@@ -459,9 +504,11 @@ function section(title: string, entries: HierarchyEntry[], total: number): strin
 export function formatTypeHierarchy(result: TypeHierarchy): string {
   const { type, counts, direction } = result;
   const head = `${type.path}:${type.startLine}-${type.endLine}  ${qualify(type)} (${type.kind}, ${type.language})`;
-  if (!result.inheritanceIndexed) return [head, NO_INHERITANCE_NOTE].join('\n');
+  const parts = describeOtherParts(type);
+  if (!result.inheritanceIndexed) return [head, ...parts, NO_INHERITANCE_NOTE].join('\n');
   return [
     head,
+    ...parts,
     ...(direction === 'subtypes'
       ? []
       : section('Supertypes', result.supertypes, counts.supertypes)),

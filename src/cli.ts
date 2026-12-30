@@ -1045,7 +1045,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
       .command('impact')
       .description('Show what a change to a file or one of its symbols can reach')
       .argument('<file>', 'indexed path relative to the indexed root, e.g. src/auth.ts')
-      .option('--symbol <name>', 'limit the call sites to one symbol of the file')
+      .option('--symbol <name>', 'limit calls, subtypes and overrides to one symbol of the file')
       .option(
         '--depth <n>',
         `import levels to follow, 1 to ${MAX_IMPACT_DEPTH}`,
@@ -1726,7 +1726,7 @@ export function buildProgram(io: Io = defaultIo, deps: Deps = defaultDeps): Comm
     program
       .command('review')
       .description(
-        'One review page for the working tree (or since the merge base with <ref>): changed symbols that other files call, changed files by importers, and the tests to run',
+        'One review page for the working tree (or since the merge base with <ref>): changed symbols that other files call, changed types and methods that other files extend or override, changed files by importers, and the tests to run',
       )
       .argument('[ref]', 'branch or commit to compare against the merge base of; default HEAD')
       .option('--root <path>', 'indexed repository root', '.')
