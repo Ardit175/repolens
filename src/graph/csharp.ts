@@ -90,9 +90,40 @@ function collect(container: Node, c: EdgeCollector): void {
   }
 }
 
-/** Finds usings and calls in a C# file, inside namespaces or not. */
+/** A type's name with its number of type parameters: `Order` and `Order<T>` are different types. */
+function nameWithArity(decl: Node, name: string): string {
+  const parameters = decl.childForFieldName('type_parameters');
+  const arity = parameters?.namedChildren.filter((n) => n?.type === 'type_parameter').length ?? 0;
+  return arity === 0 ? name : `${name}\`${arity}`;
+}
+
+/**
+ * Records every `partial` type under its full name. Parts sit in files that do not import each
+ * other, and only the namespace tells them from another type with the same simple name.
+ */
+function collectPartials(container: Node, prefix: string, c: EdgeCollector, parent?: string): void {
+  for (const node of container.namedChildren) {
+    const nameNode = node?.childForFieldName('name');
+    if (!node || !nameNode) continue;
+    const name = nameNode.text.replace(/\s+/g, '');
+    const body = node.childForFieldName('body');
+    if (NAMESPACES.has(node.type)) {
+      collectPartials(body ?? node, `${prefix}${name}.`, c);
+    } else if (CLASS_LIKE.has(node.type) || OTHER_TYPES.has(node.type)) {
+      const fullName = prefix + nameWithArity(node, name);
+      if (node.namedChildren.some((n) => n?.type === 'modifier' && n.text === 'partial')) {
+        const scope = parent === undefined ? { from: name } : { from: name, fromParent: parent };
+        c.addPartial(fullName, nameNode, scope);
+      }
+      if (body) collectPartials(body, `${fullName}.`, c, name);
+    }
+  }
+}
+
+/** Finds usings, calls and partial types in a C# file, inside namespaces or not. */
 export function extractCSharpEdges(root: Node, path: string): GraphEdge[] {
   const collector = new EdgeCollector(path, 'csharp');
   collect(root, collector);
+  collectPartials(root, 'global::', collector);
   return collector.result();
 }

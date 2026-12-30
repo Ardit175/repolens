@@ -46,6 +46,15 @@ export function runGraphStoreContract(name: string, makeStore: () => Promise<Gra
       expect(await store.findEdges({ target: 'A' })).toEqual([imp, base]);
     });
 
+    it('finds the parts of a partial type by its simple name', async () => {
+      const part = (path: string, target: string) =>
+        makeEdge(path, { language: 'csharp', kind: 'partial', target, from: 'Order' });
+      const parts = [part('a.cs', 'global::A.Order'), part('b.cs', 'global::A.Order`1')];
+      await store.replaceFile('a.cs', 'h', [parts[0]!]);
+      await store.replaceFile('b.cs', 'h', [parts[1]!, makeEdge('b.cs', { from: 'Order' })]);
+      expect(await store.findEdges({ kind: 'partial', from: 'Order' })).toEqual(parts);
+    });
+
     it('records a file with zero edges by its hash', async () => {
       await store.replaceFile('src/empty.ts', 'h0', []);
       expect(await store.listHashes()).toEqual(new Map([['src/empty.ts', 'h0']]));
