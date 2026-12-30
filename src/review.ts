@@ -20,6 +20,7 @@ import type { GraphStore } from './graph/types.js';
 import { createSubtypeFinder, type SubtypeFinder } from './hierarchy.js';
 import { importerCounts } from './hubs.js';
 import { compare, loadFileLinks } from './map/links.js';
+import { createOverrideFinder, type FindOverrides } from './overrides.js';
 import type { VectorStore } from './store/types.js';
 import { TYPE_KINDS } from './type-index.js';
 
@@ -54,6 +55,23 @@ export interface ReviewExtendedType {
   subtypeFiles: number;
 }
 
+/** A changed method that methods in other files implement or override. */
+export interface ReviewOverriddenMethod {
+  path: string;
+  name: string;
+  parent?: string;
+  change: SymbolChange;
+  startLine: number;
+  endLine: number;
+  /** Set for a removed method: the lines are lines of the base version. */
+  base?: true;
+  /** Overriding methods in other files, and the number of files they are in. */
+  overrides: number;
+  overrideFiles: number;
+  /** The nearest overrides by inheritance depth, at most MAX_OVERRIDES_LISTED. */
+  overriddenBy: { name: string; path: string; line: number }[];
+}
+
 export interface ReviewFile {
   path: string;
   status: ChangedFile['status'];
@@ -68,11 +86,18 @@ export interface ReviewFile {
 
 export interface ReviewSummary {
   base: string;
-  counts: ChangedSymbols['counts'] & { tests: number; staleFiles: number; extendedTypes: number };
+  counts: ChangedSymbols['counts'] & {
+    tests: number;
+    staleFiles: number;
+    extendedTypes: number;
+    overriddenMethods: number;
+  };
   /** Changed symbols called from at least one other file, ordered by callerFiles desc, callSites desc, path, startLine; cut to limit. */
   calledSymbols: ReviewSymbol[];
   /** Ordered by subtypeFiles desc, subtypes desc, path, startLine; cut to limit. */
   extendedTypes: ReviewExtendedType[];
+  /** Ordered by overrideFiles desc, overrides desc, path, startLine; cut to limit. */
+  overriddenMethods: ReviewOverriddenMethod[];
   /** Changed indexed files ordered by importers desc, then added+deleted desc, then path; cut to limit. */
   files: ReviewFile[];
   /** From getAffectedTests, cut to MAX_REVIEW_TESTS. */
@@ -82,20 +107,21 @@ export interface ReviewSummary {
   filteredOut: number;
   /** Changed files whose indexed chunks do not match the working tree, sorted. */
   staleFiles: string[];
-  /** True when changes, tests, calledSymbols, extendedTypes or files were cut by any limit. */
+  /** True when changes, tests, calledSymbols, extendedTypes, overriddenMethods or files were cut by any limit. */
   truncated: boolean;
 }
 
 export interface ReviewSummaryInput extends ChangedSymbolsInput {
   /** Import levels for affected tests, 1..MAX_TESTS_DEPTH, default DEFAULT_TESTS_DEPTH. */
   depth?: number;
-  /** Max calledSymbols, extendedTypes and files each, 1..MAX_REVIEW_LIMIT, default DEFAULT_REVIEW_LIMIT. */
+  /** Max entries in each list but the tests, 1..MAX_REVIEW_LIMIT, default DEFAULT_REVIEW_LIMIT. */
   limit?: number;
 }
 
 export const DEFAULT_REVIEW_LIMIT = 10;
 export const MAX_REVIEW_LIMIT = 50;
 export const MAX_REVIEW_TESTS = 50;
+export const MAX_OVERRIDES_LISTED = 5;
 
 const MAX_UNINDEXED_LISTED = 20;
 const REVIEW_NOTE =
@@ -182,11 +208,51 @@ async function findExtendedTypes(
   );
 }
 
+/** The changed methods that a method in another file overrides, the most widely overridden first. */
+async function findOverriddenMethods(
+  find: FindOverrides,
+  files: ChangedFile[],
+): Promise<ReviewOverriddenMethod[]> {
+  const overridden = new Map<string, ReviewOverriddenMethod>();
+  for (const { path, symbols } of files) {
+    for (const symbol of symbols) {
+      // Changed overloads have the same overrides; the first one stands for all of them.
+      const key = typeKey(path, symbol);
+      if (overridden.has(key)) continue;
+      const found = await find({ ...symbol, path });
+      if (found.length === 0) continue;
+      overridden.set(key, {
+        path,
+        name: symbol.name,
+        ...(symbol.parent !== undefined ? { parent: symbol.parent } : {}),
+        change: symbol.change,
+        startLine: symbol.startLine,
+        endLine: symbol.endLine,
+        ...(symbol.base === true ? { base: true as const } : {}),
+        overrides: found.length,
+        overrideFiles: new Set(found.map((override) => override.path)).size,
+        overriddenBy: found.slice(0, MAX_OVERRIDES_LISTED).map((override) => ({
+          name: override.name,
+          path: override.path,
+          line: override.startLine,
+        })),
+      });
+    }
+  }
+  return [...overridden.values()].sort(
+    (a, b) =>
+      b.overrideFiles - a.overrideFiles ||
+      b.overrides - a.overrides ||
+      compare(a.path, b.path) ||
+      a.startLine - b.startLine,
+  );
+}
+
 /**
  * One review page for a diff: the changed symbols that other files call, the changed types that
- * other files extend or implement, the changed files that the most files import, and the tests to
- * run. It builds on getChangedSymbols and getAffectedTests
- * and loads the file links once for both.
+ * other files extend or implement, the changed methods that other files override, the changed files
+ * that the most files import, and the tests to run. It builds on getChangedSymbols and
+ * getAffectedTests and loads the file links once for all of them.
  *
  * Tests are looked up for every indexed changed file that passes the path and language filters,
  * including changed test files when `includeTests` is false, because a changed test must run. At
@@ -256,6 +322,11 @@ export async function getReviewSummary(
   const extendedTypes = extended.slice(0, limit);
   if (extended.length > extendedTypes.length) truncated = true;
 
+  const findOverrides = createOverrideFinder(store, finder, links);
+  const overridden = await findOverriddenMethods(findOverrides, changes.files);
+  const overriddenMethods = overridden.slice(0, limit);
+  if (overridden.length > overriddenMethods.length) truncated = true;
+
   const allFiles: ReviewFile[] = changes.files
     .map((file) => ({
       path: file.path,
@@ -287,9 +358,11 @@ export async function getReviewSummary(
       tests: totalTests,
       staleFiles: staleFiles.length,
       extendedTypes: extended.length,
+      overriddenMethods: overridden.length,
     },
     calledSymbols,
     extendedTypes,
+    overriddenMethods,
     files,
     tests,
     unindexed: changes.unindexed,
@@ -318,6 +391,17 @@ function describeExtended(type: ReviewExtendedType): string {
   return (
     `  ${type.path}:${type.startLine}-${type.endLine}  ${qualify(type)} (${type.kind}, ${type.change})  ` +
     `${plural(type.subtypes, 'subtype')} in ${plural(type.subtypeFiles, 'file')}${where}`
+  );
+}
+
+function describeOverridden(method: ReviewOverriddenMethod): string {
+  const where = method.base === true ? ' in base' : '';
+  const listed = method.overriddenBy.map(({ name, path, line }) => `${name} ${path}:${line}`);
+  const more = method.overrides - listed.length;
+  return (
+    `  ${method.path}:${method.startLine}-${method.endLine}  ${qualify(method)} (method, ${method.change})  ` +
+    `${plural(method.overrides, 'override')} in ${plural(method.overrideFiles, 'file')}${where}: ` +
+    `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
   );
 }
 
@@ -368,6 +452,12 @@ export function formatReviewSummary(result: ReviewSummary): string {
     lines.push(
       'Changed types extended or implemented in other files:',
       ...result.extendedTypes.map(describeExtended),
+    );
+  }
+  if (result.overriddenMethods.length > 0) {
+    lines.push(
+      'Changed methods implemented or overridden in other files:',
+      ...result.overriddenMethods.map(describeOverridden),
     );
   }
   if (result.files.length > 0) {

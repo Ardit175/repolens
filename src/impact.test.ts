@@ -148,8 +148,17 @@ describe('getChangeImpact', () => {
           endLine: 10,
           callSites: 2,
           subtypes: 0,
+          overrides: 0,
         },
-        { name: 'Loader', kind: 'class', startLine: 12, endLine: 30, callSites: 0, subtypes: 0 },
+        {
+          name: 'Loader',
+          kind: 'class',
+          startLine: 12,
+          endLine: 30,
+          callSites: 0,
+          subtypes: 0,
+          overrides: 0,
+        },
         {
           name: 'load',
           parent: 'Loader',
@@ -158,6 +167,7 @@ describe('getChangeImpact', () => {
           endLine: 20,
           callSites: 1,
           subtypes: 0,
+          overrides: 0,
         },
       ],
       files: [
@@ -170,15 +180,26 @@ describe('getChangeImpact', () => {
             { symbol: 'Loader.load', line: 20, from: 'main' },
           ],
           subtypes: [],
+          overrides: [],
         },
         {
           path: 'src/c.go',
           link: 'name-only',
           calls: [{ symbol: 'parseConfig', line: 5, from: 'start', fromParent: 'Server' }],
           subtypes: [],
+          overrides: [],
         },
       ],
-      counts: { direct: 1, transitive: 0, subtypeOnly: 0, nameOnly: 1, callSites: 3, subtypes: 0 },
+      counts: {
+        direct: 1,
+        transitive: 0,
+        subtypeOnly: 0,
+        overrideOnly: 0,
+        nameOnly: 1,
+        callSites: 3,
+        subtypes: 0,
+        overrides: 0,
+      },
       truncated: false,
     });
   });
@@ -215,6 +236,7 @@ describe('getChangeImpact', () => {
       link: 'name-only',
       calls: [{ symbol: 'parseConfig', line: 2 }],
       subtypes: [],
+      overrides: [],
     });
   });
 
@@ -470,9 +492,11 @@ describe('getChangeImpact with subtypes', () => {
       direct: 0,
       transitive: 0,
       subtypeOnly: 2,
+      overrideOnly: 0,
       nameOnly: 1,
       callSites: 2,
       subtypes: 2,
+      overrides: 0,
     });
     const text = formatChangeImpact(impact);
     expect(text).toContain('Shape (interface) lines 1-5  0 call sites, 2 subtypes\n');
@@ -494,6 +518,7 @@ describe('getChangeImpact with subtypes', () => {
         importDepth: 1,
         calls: [],
         subtypes: [{ symbol: 'Painter', name: 'Brush', line: 4, link: 'imported' }],
+        overrides: [],
       },
     ]);
     expect(impact.counts).toMatchObject({ direct: 1, subtypeOnly: 0, subtypes: 1 });
@@ -518,6 +543,7 @@ describe('formatChangeImpact', () => {
         endLine: 10,
         callSites: 2,
         subtypes: 0,
+        overrides: 0,
       },
       {
         name: 'load',
@@ -527,6 +553,7 @@ describe('formatChangeImpact', () => {
         endLine: 20,
         callSites: 0,
         subtypes: 0,
+        overrides: 0,
       },
     ],
     files: [
@@ -536,6 +563,7 @@ describe('formatChangeImpact', () => {
         importDepth: 1,
         calls: [{ symbol: 'parseConfig', line: 14, from: 'main' }],
         subtypes: [],
+        overrides: [],
       },
       {
         path: 'src/b.ts',
@@ -544,15 +572,26 @@ describe('formatChangeImpact', () => {
         via: 'src/a.ts',
         calls: [],
         subtypes: [],
+        overrides: [],
       },
       {
         path: 'src/c.go',
         link: 'name-only',
         calls: [{ symbol: 'parseConfig', line: 5, from: 'start', fromParent: 'Server' }],
         subtypes: [],
+        overrides: [],
       },
     ],
-    counts: { direct: 1, transitive: 1, subtypeOnly: 0, nameOnly: 1, callSites: 2, subtypes: 0 },
+    counts: {
+      direct: 1,
+      transitive: 1,
+      subtypeOnly: 0,
+      overrideOnly: 0,
+      nameOnly: 1,
+      callSites: 2,
+      subtypes: 0,
+      overrides: 0,
+    },
     truncated: false,
   };
   const note =
@@ -582,7 +621,16 @@ describe('formatChangeImpact', () => {
       truncated: false,
       symbols: [],
       files: [],
-      counts: { direct: 0, transitive: 0, subtypeOnly: 0, nameOnly: 0, callSites: 0, subtypes: 0 },
+      counts: {
+        direct: 0,
+        transitive: 0,
+        subtypeOnly: 0,
+        overrideOnly: 0,
+        nameOnly: 0,
+        callSites: 0,
+        subtypes: 0,
+        overrides: 0,
+      },
     });
     expect(text).toBe(
       ['src/util.ts', 'Symbols (0):', '  (none)', 'Affected files (0):', '  (none)', note].join(
@@ -595,7 +643,15 @@ describe('formatChangeImpact', () => {
     const text = formatChangeImpact({
       path: 'lib.ts',
       symbols: [
-        { name: 'run', kind: 'function', startLine: 1, endLine: 2, callSites: 1, subtypes: 0 },
+        {
+          name: 'run',
+          kind: 'function',
+          startLine: 1,
+          endLine: 2,
+          callSites: 1,
+          subtypes: 0,
+          overrides: 0,
+        },
       ],
       files: [
         {
@@ -604,12 +660,22 @@ describe('formatChangeImpact', () => {
           importDepth: 1,
           calls: [{ symbol: 'run', line: 1 }],
           subtypes: [],
+          overrides: [],
         },
-        { path: 'b.ts', link: 'direct', importDepth: 1, calls: [], subtypes: [] },
-        { path: 'c.ts', link: 'name-only', calls: [], subtypes: [] },
-        { path: 'd.ts', link: 'name-only', calls: [], subtypes: [] },
+        { path: 'b.ts', link: 'direct', importDepth: 1, calls: [], subtypes: [], overrides: [] },
+        { path: 'c.ts', link: 'name-only', calls: [], subtypes: [], overrides: [] },
+        { path: 'd.ts', link: 'name-only', calls: [], subtypes: [], overrides: [] },
       ],
-      counts: { direct: 2, transitive: 0, subtypeOnly: 0, nameOnly: 2, callSites: 1, subtypes: 0 },
+      counts: {
+        direct: 2,
+        transitive: 0,
+        subtypeOnly: 0,
+        overrideOnly: 0,
+        nameOnly: 2,
+        callSites: 1,
+        subtypes: 0,
+        overrides: 0,
+      },
       truncated: true,
     });
     expect(text).toContain('  run (function) lines 1-2  1 call site\n');
