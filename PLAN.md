@@ -170,5 +170,10 @@ Answer:
 
 ### M22 Sharper type links
 - [x] Renamed imports: `import { A as B }` (and the Python, Kotlin, Scala, Rust, PHP and C# forms) is resolved in `type_hierarchy`, `method_implementations` and `change_impact`. Only the renamed import's own module is followed, so a second type with the original name is not picked. `find_references` lists the import under the original name with its alias. Not resolved: default imports, names renamed by a re-export, C# `global using` aliases from another file and a Rust `impl` whose own type is renamed
-- [ ] C# partial classes: treat the parts of one class as one type, so a method in another part counts as an implementation
-- [ ] Overrides in change impact: a changed method (`change_impact --symbol Shape.area`, `review_summary`) names the overriding methods, not only the subtypes
+- [x] C# partial classes: `type_hierarchy` and `method_implementations` treat all parts of a partial class, struct, record or interface as one type, matched by full name (namespace, outer types, number of type parameters), and list the other parts. An index built by an older version needs one `repolens index` run. Not joined: `symbol_context` still asks for a path, and two projects with the same full name are not told apart
+- [x] Overrides in change impact: `change_impact` and `review_summary` name the methods in other files that implement or override a changed method, at any inheritance depth, including removed methods in the review. Constructors are left out. M22 is complete
+
+### M23 Precise symbols
+- [ ] One-line types: `class Base { void Run() { } }` gives the class and its method the same chunk id (path, start line, content), so only one of them is stored. The id needs a tie-breaker that leaves all other ids as they are, so nothing else is embedded again
+- [ ] Interface methods in change impact: `change_impact --symbol Shape.area` on an interface says the symbol is unknown, because interface methods have no chunk. Resolve it through the interface's code and list the implementations
+- [ ] Partial classes in `symbol_context`: show the parts of a C# partial class instead of asking for a path
