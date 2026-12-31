@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest';
+import { formatSymbolContext, getSymbolContext, MAX_PARTS_WITH_CODE } from './context.js';
+import { AmbiguousSymbolError } from './symbols.js';
+import { indexSources } from './testing.js';
+
+const CART = {
+  'Cart.cs': `namespace Shop;
+public partial class Cart
+{
+    private int id = Ids.Next();
+    public Cart() { }
+}
+`,
+  'Cart.Totals.cs': `namespace Shop;
+public partial class Cart
+{
+    private Money tax = Rates.Standard();
+    private int seed = Ids.Next();
+    public int Total() { return 1; }
+}
+`,
+  'Rates.cs': `namespace Shop;
+public class Rates
+{
+    public static Money Standard() { return null; }
+}
+`,
+  'Checkout.cs': `namespace Shop;
+public class Checkout
+{
+    public void Run() { var cart = new Cart(); }
+}
+`,
+  'CartTests.cs': `namespace Shop;
+public class CartTests
+{
+    public void Creates() { var cart = new Cart(); }
+}
+`,
+};
+
+const context = async (files: Record<string, string>, name: string, path?: string) => {
+  const { store, graph } = await indexSources('csharp', files);
+  return getSymbolContext(store, graph, { name, ...(path === undefined ? {} : { path }) });
+};
+
+describe('symbol context of a C# partial class', () => {
+  it('describes all parts as one symbol', async () => {
+    const result = await context(CART, 'Cart');
+    expect(result.definition).toMatchObject({ path: 'Cart.Totals.cs', startLine: 2 });
+    expect(result.otherParts).toMatchObject([{ path: 'Cart.cs', startLine: 2 }]);
+    expect(result.otherParts![0]!.content).toContain('id = Ids.Next()');
+    // The constructor shares the name of the class.
+    expect(result.overloads).toBe(1);
+    expect(result.callees.map((c) => [c.name, c.path, c.line, c.calls, c.link])).toEqual([
+      ['Standard', 'Cart.Totals.cs', 4, 1, 'name-only'],
+      ['Next', 'Cart.Totals.cs', 5, 2, 'unresolved'],
+    ]);
+    expect(result.callers.map((c) => c.path)).toEqual(['Checkout.cs']);
+    expect(result.tests.map((t) => t.path)).toEqual(['CartTests.cs']);
+  });
+
+  it('prints the code of every part and the file of each call', async () => {
+    const text = formatSymbolContext(await context(CART, 'Cart'));
+    expect(text).toContain('Cart.cs:2-4  another part of this partial type\n```\n');
+    expect(text).toContain('id = Ids.Next()');
+    expect(text).toContain('  Cart.Totals.cs:5  Next (2 calls)  unresolved');
+  });
+
+  it('describes one part when a path is given and lists the others', async () => {
+    const result = await context(CART, 'Cart', 'Cart.cs');
+    expect(result.definition.path).toBe('Cart.cs');
+    expect(result.otherParts).toEqual([{ path: 'Cart.Totals.cs', startLine: 2, endLine: 5 }]);
+    expect(result.callees).toMatchObject([{ name: 'Next', line: 4, calls: 1 }]);
+    expect(result.callees[0]).not.toHaveProperty('path');
+    const text = formatSymbolContext(result);
+    expect(text).toContain('Other parts of this partial type: Cart.Totals.cs:2-5');
+    expect(text).not.toContain('Rates.Standard()');
+  });
+
+  it('does not count parts in one file as overloads', async () => {
+    const files = { 'a.cs': 'partial class A { int x; }\npartial class A { int y; }\n' };
+    for (const path of [undefined, 'a.cs']) {
+      const result = await context(files, 'A', path);
+      expect(result.overloads).toBe(0);
+      expect(result.otherParts).toMatchObject([{ path: 'a.cs', startLine: 2 }]);
+    }
+  });
+
+  it('shows the code of a limited number of parts', async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 12 }, (_, i) => [`P${i}.cs`, `partial class Big { int f${i}; }\n`]),
+    );
+    const result = await context(files, 'Big');
+    expect(result.otherParts).toHaveLength(11);
+    const withCode = result.otherParts!.filter((part) => part.content !== undefined);
+    expect(withCode).toHaveLength(MAX_PARTS_WITH_CODE - 1);
+    expect(formatSymbolContext(result)).toContain(
+      'Other parts of this partial type: P8.cs:1-1, P9.cs:1-1',
+    );
+  });
+
+  it('still asks for a path when the name means something else too', async () => {
+    const other = { ...CART, 'Billing.cs': 'namespace Billing;\nclass Cart { int id; }\n' };
+    await expect(context(other, 'Cart')).rejects.toThrow(AmbiguousSymbolError);
+    const method = { ...CART, 'Ui.cs': 'class Ui\n{\n    void Cart() { }\n}\n' };
+    await expect(context(method, 'Cart')).rejects.toThrow(AmbiguousSymbolError);
+    const plain = await context(CART, 'Rates');
+    expect(plain).not.toHaveProperty('otherParts');
+  });
+});

@@ -475,7 +475,9 @@ export const NO_INHERITANCE_NOTE =
   'The index has no inheritance data, so relatives of this type cannot be listed. If it was built by an older version, run `repolens index` again.';
 
 /** The line that lists the other parts of a partial type; nothing for every other type. */
-export function describeOtherParts({ otherParts = [] }: HierarchyType): string[] {
+export function describeOtherParts({
+  otherParts = [],
+}: Pick<HierarchyType, 'otherParts'>): string[] {
   if (otherParts.length === 0) return [];
   const listed = otherParts
     .slice(0, MAX_PARTS_LISTED)

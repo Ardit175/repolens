@@ -346,6 +346,24 @@ describe('repolens MCP server', () => {
     );
   });
 
+  it('symbol_context shows every part of a partial class', async () => {
+    for (const [path, field] of [
+      ['src/Cart.cs', 'id'],
+      ['src/Cart.Io.cs', 'log'],
+    ] as const) {
+      const source = `partial class Cart\n{\n    int ${field};\n}\n`;
+      const [chunk] = await chunkFile(path, 'csharp', source);
+      const [vector] = await runtime.embeddings.embed([source]);
+      await runtime.store.upsert([{ id: chunkId(chunk!), chunk: chunk!, vector: vector! }]);
+      const edges = await extractGraph(path, 'csharp', source);
+      await runtime.graph.replaceFile(path, path, edges);
+    }
+    const found = await call('symbol_context', { name: 'Cart' });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('int id;');
+    expect(found.text).toContain('int log;');
+  });
+
   it('change_impact answers for a method that an interface only declares', async () => {
     const source = 'export interface Store {\n  open(): void;\n}\n';
     const chunks = await chunkFile('src/store.ts', 'typescript', source);
