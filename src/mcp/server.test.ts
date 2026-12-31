@@ -346,6 +346,20 @@ describe('repolens MCP server', () => {
     );
   });
 
+  it('change_impact answers for a method that an interface only declares', async () => {
+    const source = 'export interface Store {\n  open(): void;\n}\n';
+    const chunks = await chunkFile('src/store.ts', 'typescript', source);
+    const vectors = await runtime.embeddings.embed(chunks.map((chunk) => chunk.content));
+    await runtime.store.upsert(
+      chunks.map((chunk, i) => ({ id: chunkId(chunk), chunk, vector: vectors[i]! })),
+    );
+    const found = await call('change_impact', { path: 'src/store.ts', symbol: 'Store.open' });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('Store.open (method) lines 2-2');
+    const unknown = await call('change_impact', { path: 'src/store.ts', symbol: 'Store.shut' });
+    expect(unknown.isError).toBe(true);
+  });
+
   it('method_implementations reports bad input as errors', async () => {
     const bare = await call('method_implementations', { name: 'login' });
     expect(bare.isError).toBe(true);
