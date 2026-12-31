@@ -1,5 +1,5 @@
 import type { SymbolKind } from './chunker/types.js';
-import { qualify } from './context.js';
+import { qualify } from './symbols.js';
 import { getFileDependencies } from './deps.js';
 import type { GraphStore } from './graph/types.js';
 import { createSubtypeFinder, type HierarchyLink, type SubtypeFinder } from './hierarchy.js';

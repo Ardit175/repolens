@@ -1,5 +1,5 @@
 import type { Chunk } from './chunker/types.js';
-import { qualify } from './context.js';
+import { qualify } from './symbols.js';
 import { MAX_HIERARCHY_DEPTH, type HierarchyLink, type SubtypeFinder } from './hierarchy.js';
 import { detectLanguage, type Language } from './language.js';
 import type { FileLinks } from './map/links.js';

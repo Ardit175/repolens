@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Chunk, SymbolKind } from './chunker/types.js';
 import {
-  AmbiguousSymbolError,
   formatSymbolContext,
   getSymbolContext,
   MAX_CALLEE_DEFINITIONS,
-  SymbolNotFoundError,
   type SymbolContext,
   type SymbolContextInput,
 } from './context.js';
+import { AmbiguousSymbolError, SymbolNotFoundError } from './symbols.js';
 import { InMemoryGraphStore } from './graph/store.js';
 import type { GraphEdge } from './graph/types.js';
 import { loadFileLinks } from './map/links.js';

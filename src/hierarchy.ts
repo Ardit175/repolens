@@ -1,5 +1,5 @@
 import type { Chunk, SymbolKind } from './chunker/types.js';
-import { checkRange, qualify } from './context.js';
+import { checkRange, qualify } from './symbols.js';
 import { normalisePath } from './deps.js';
 import type { GraphEdge, GraphStore } from './graph/types.js';
 import type { Language } from './language.js';

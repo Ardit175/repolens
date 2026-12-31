@@ -1,4 +1,4 @@
-import { checkRange, qualify, splitName, SymbolNotFoundError } from './context.js';
+import { checkRange, qualify, splitName, SymbolNotFoundError } from './symbols.js';
 import { normalisePath } from './deps.js';
 import type { GraphStore } from './graph/types.js';
 import {
