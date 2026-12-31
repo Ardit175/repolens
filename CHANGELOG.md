@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.31.0](https://github.com/Ardit175/repolens/compare/repolens-v0.30.0...repolens-v0.31.0) (2026-12-31)
+
+
+### Features
+
+* precise symbols for one-line types, interface methods and partial classes ([98f5082](https://github.com/Ardit175/repolens/commit/98f50828c856579aa58fd4295d387f6fefe8a8b0))
+* resolve interface methods in change impact ([dcda368](https://github.com/Ardit175/repolens/commit/dcda36891ceb1eaf6e6033b1de14fe29c9852366))
+* show all parts of a C# partial class in symbol context ([765b947](https://github.com/Ardit175/repolens/commit/765b947bdc78686340bdb68a2061e2817a197bc9))
+
+
+### Bug Fixes
+
+* keep every symbol that is written on the same line ([17265a4](https://github.com/Ardit175/repolens/commit/17265a4b1cfaa133c96fb7597eba5efd4f637c74))
+
 ## [0.30.0](https://github.com/Ardit175/repolens/compare/repolens-v0.29.0...repolens-v0.30.0) (2026-12-30)
 
 
