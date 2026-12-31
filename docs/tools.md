@@ -344,6 +344,7 @@ Arguments are `name` (a plain name, or `Class.method` to pick a method of one cl
 Rules:
 
 - A name that is not indexed returns an error. A name defined in more than one file returns an error that lists up to 10 places and asks for `path`. Several definitions in one file (overloads) resolve to the first, and the count of the others is shown.
+- A C# partial class, struct, record or interface is described as one symbol: the code of its parts (the first 10, the places of the rest), and the calls, callers and tests of all of them, each call with its file. Pass `path` to look at one part; the others are then listed by place. If another symbol has the same name, a `path` is still needed.
 - Calls: each name the symbol calls, with the line of the first call and the number of calls. A call is `same-file` when the name is defined in the same file, `imported` when it is defined in a file the symbol's file imports directly, `name-only` when it is defined elsewhere, and `unresolved` when no indexed symbol has that name. At most 3 definitions are listed per call.
 - Called from: every call site outside the symbol's own body, test files left out, as `same-file`, `imported` (the caller's file imports the symbol's file within `depth` levels, with the level) or `name-only`, in that order.
 - Tests: test files that call the name. The evidence is `imported` when the test file imports the symbol's file within `depth` levels (for Go, sits in the same directory) and `name-only` otherwise.

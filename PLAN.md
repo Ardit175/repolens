@@ -174,6 +174,11 @@ Answer:
 - [x] Overrides in change impact: `change_impact` and `review_summary` name the methods in other files that implement or override a changed method, at any inheritance depth, including removed methods in the review. Constructors are left out. M22 is complete
 
 ### M23 Precise symbols
-- [ ] One-line types: `class Base { void Run() { } }` gives the class and its method the same chunk id (path, start line, content), so only one of them is stored. The id needs a tie-breaker that leaves all other ids as they are, so nothing else is embedded again
-- [ ] Interface methods in change impact: `change_impact --symbol Shape.area` on an interface says the symbol is unknown, because interface methods have no chunk. Resolve it through the interface's code and list the implementations
-- [ ] Partial classes in `symbol_context`: show the parts of a C# partial class instead of asking for a path
+- [x] One-line types: `class Base { void Run() { } }` keeps the class and its method. Symbols on exactly the same lines are numbered (`ordinal`) and the number is part of the chunk id only from the second one on, so all other ids stay the same. Such a file was also embedded again on every run, because its ids never matched the stored ones; that is fixed too. A changed line that holds several symbols lists all of them in `changed_symbols`
+- [x] Interface methods in change impact: `change_impact --symbol Shape.area` finds a method that the interface only declares, with its callers and the implementations in other files. Properties stay unknown symbols. Not found: a declaration that comes after the first method with a body in a class, because the class chunk ends there (see M24)
+- [x] Partial classes in `symbol_context`: a C# partial type is described with the code, calls, callers and tests of all its parts; `path` picks one part. M23 is complete
+
+### M24 Whole types
+- [ ] Members after the first method: a class chunk ends where its first method starts, so fields and declarations written below it (a C++ pure virtual after an inline method, a C# property after the constructor) are in no chunk and cannot be searched or found. Decide how to keep them without embedding method code twice
+- [ ] Types nested in an interface: the Java and C# adapters do not look inside an interface, so a nested type has no chunk of its own
+- [ ] Partial methods in `symbol_context`: a method overloaded across the parts of a partial class still asks for a path
