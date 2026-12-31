@@ -231,7 +231,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
           .string()
           .optional()
           .describe(
-            'Limit the calls, subtypes and overrides to one symbol of the file, e.g. "AuthService.login"',
+            'Limit the calls, subtypes and overrides to one symbol of the file, e.g. "AuthService.login"; methods of an interface work too',
           ),
         depth: z
           .number()
@@ -662,7 +662,7 @@ export function createServer(runtime: Runtime, version: string): McpServer {
     'symbol_context',
     {
       description:
-        'Gives everything needed before editing one symbol in a single call: its code, the symbols it calls (and where they are defined), the places that call it, and the tests that call it. Use it instead of chaining get_symbol, find_references and affected_tests. Pass "Class.method" or a path when the name is defined in several places. Calls are matched by name, so name-only links may point at a different symbol with the same name.',
+        'Gives everything needed before editing one symbol in a single call: its code, the symbols it calls (and where they are defined), the places that call it, and the tests that call it. Use it instead of chaining get_symbol, find_references and affected_tests. Pass "Class.method" or a path when the name is defined in several places. A C# partial class is shown with all its parts. Calls are matched by name, so name-only links may point at a different symbol with the same name.',
       inputSchema: {
         name: z
           .string()

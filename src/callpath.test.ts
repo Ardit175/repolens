@@ -7,7 +7,7 @@ import {
   type CallPathInput,
   type CallPaths,
 } from './callpath.js';
-import { AmbiguousSymbolError, SymbolNotFoundError } from './context.js';
+import { AmbiguousSymbolError, SymbolNotFoundError } from './symbols.js';
 import { InMemoryGraphStore } from './graph/store.js';
 import type { GraphEdge } from './graph/types.js';
 import { chunkId, InMemoryVectorStore } from './store/index.js';

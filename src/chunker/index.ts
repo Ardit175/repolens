@@ -44,6 +44,17 @@ const ADAPTERS: Partial<Record<Language, Adapter>> = {
   cpp: { grammar: 'cpp', extract: extractCppSymbols },
 };
 
+/** Numbers the symbols that share their exact lines, so each one keeps an id of its own. */
+function numberSharedLines(chunks: Chunk[]): Chunk[] {
+  const counts = new Map<string, number>();
+  return chunks.map((chunk) => {
+    const lines = `${chunk.startLine}-${chunk.endLine}`;
+    const ordinal = counts.get(lines) ?? 0;
+    counts.set(lines, ordinal + 1);
+    return ordinal === 0 ? chunk : { ...chunk, ordinal };
+  });
+}
+
 /**
  * Splits a source file into symbol-level chunks. Files in languages without an adapter,
  * and files where no symbol is found, fall back to fixed windows of lines.
@@ -71,7 +82,9 @@ export async function chunkFile(
         content: lines.slice(symbol.startRow, symbol.endRow + 1).join('\n'),
       }),
     );
-    return chunks.length > 0 ? chunks : fallbackChunks(filePath, language, source);
+    return chunks.length > 0
+      ? numberSharedLines(chunks)
+      : fallbackChunks(filePath, language, source);
   } finally {
     tree.delete();
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Chunk, SymbolKind } from './chunker/types.js';
-import { AmbiguousSymbolError, SymbolNotFoundError } from './context.js';
+import { AmbiguousSymbolError, SymbolNotFoundError } from './symbols.js';
 import { InMemoryGraphStore } from './graph/store.js';
 import type { GraphEdge } from './graph/types.js';
 import {

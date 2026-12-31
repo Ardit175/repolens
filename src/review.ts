@@ -15,7 +15,7 @@ import {
   type ChangedSymbolsInput,
   type SymbolChange,
 } from './changes.js';
-import { qualify } from './context.js';
+import { qualify } from './symbols.js';
 import type { GraphStore } from './graph/types.js';
 import { createSubtypeFinder, type SubtypeFinder } from './hierarchy.js';
 import { importerCounts } from './hubs.js';

@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { formatSymbolContext, getSymbolContext } from './context.js';
 import { QdrantGraphStore } from './graph/store.js';
+import { getChangeImpact } from './impact.js';
 import { indexRepository } from './indexer.js';
 import { searchIndex } from './search.js';
 import { QdrantVectorStore } from './store/index.js';
@@ -69,5 +71,34 @@ describe.skipIf(!url)('index and search against real Qdrant', () => {
       filter: { language: 'python' },
     });
     expect(filtered.map((h) => h.chunk.path)).toEqual(['tool.py']);
+  });
+
+  it('keeps one-line symbols, interface methods and partial classes apart and findable', async () => {
+    const files = {
+      'src/IShape.cs': 'interface IShape\n{\n    double Area();\n}\n',
+      'src/Disc.cs': 'class Disc : IShape { public double Area() { return 1; } }\n',
+      'src/Cart.cs': 'partial class Cart\n{\n    int id = Next();\n}\n',
+      'src/Cart.Totals.cs': 'partial class Cart\n{\n    int total;\n}\n',
+    };
+    for (const [file, code] of Object.entries(files)) writeFileSync(path.join(dir, file), code);
+    const auth = apiKey ? { apiKey } : {};
+    const store = new QdrantVectorStore({ url: url!, collection, ...auth });
+    const graph = new QdrantGraphStore({ url: url!, collection: graphCollection, ...auth });
+    const options = { root: dir, store, graph, embeddings: new FakeEmbeddingProvider() };
+
+    expect(await indexRepository(options)).toMatchObject({ filesChanged: 4, chunksEmbedded: 5 });
+    expect(await indexRepository(options)).toMatchObject({ filesChanged: 0, chunksEmbedded: 0 });
+    const disc = await store.findChunks({ path: 'src/Disc.cs' });
+    expect(disc.map((chunk) => chunk.name)).toEqual(['Disc', 'Area']);
+
+    const impact = await getChangeImpact(store, graph, {
+      path: 'src/IShape.cs',
+      symbol: 'IShape.Area',
+    });
+    expect(impact.files.map((f) => [f.path, f.link])).toEqual([['src/Disc.cs', 'override']]);
+
+    const text = formatSymbolContext(await getSymbolContext(store, graph, { name: 'Cart' }));
+    expect(text).toContain('int total;');
+    expect(text).toContain('src/Cart.cs:3  Next  unresolved');
   });
 });

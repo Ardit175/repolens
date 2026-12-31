@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { chunkId } from '../store/ids.js';
 import { chunkFile } from './index.js';
 import { fallbackChunks } from './fallback.js';
 
@@ -51,6 +52,22 @@ describe('TypeScript chunking', () => {
     expect(a[0]!.hash).toBe(b[0]!.hash);
     expect(a[0]!.hash).not.toBe(c[0]!.hash);
     expect(a[0]!.hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('numbers symbols that share their exact lines and no others', async () => {
+    const chunks = await chunkFile(
+      'src/a.ts',
+      'typescript',
+      'class A { run() { return 1; } stop() { return 2; } }\nclass B {\n  run() { return 1; }\n}\n',
+    );
+    expect(chunks.map((c) => [c.parent, c.name, c.ordinal])).toEqual([
+      [undefined, 'A', undefined],
+      ['A', 'run', 1],
+      ['A', 'stop', 2],
+      [undefined, 'B', undefined],
+      ['B', 'run', undefined],
+    ]);
+    expect(new Set(chunks.map(chunkId)).size).toBe(5);
   });
 
   it('handles TSX', async () => {

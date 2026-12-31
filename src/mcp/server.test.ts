@@ -346,6 +346,38 @@ describe('repolens MCP server', () => {
     );
   });
 
+  it('symbol_context shows every part of a partial class', async () => {
+    for (const [path, field] of [
+      ['src/Cart.cs', 'id'],
+      ['src/Cart.Io.cs', 'log'],
+    ] as const) {
+      const source = `partial class Cart\n{\n    int ${field};\n}\n`;
+      const [chunk] = await chunkFile(path, 'csharp', source);
+      const [vector] = await runtime.embeddings.embed([source]);
+      await runtime.store.upsert([{ id: chunkId(chunk!), chunk: chunk!, vector: vector! }]);
+      const edges = await extractGraph(path, 'csharp', source);
+      await runtime.graph.replaceFile(path, path, edges);
+    }
+    const found = await call('symbol_context', { name: 'Cart' });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('int id;');
+    expect(found.text).toContain('int log;');
+  });
+
+  it('change_impact answers for a method that an interface only declares', async () => {
+    const source = 'export interface Store {\n  open(): void;\n}\n';
+    const chunks = await chunkFile('src/store.ts', 'typescript', source);
+    const vectors = await runtime.embeddings.embed(chunks.map((chunk) => chunk.content));
+    await runtime.store.upsert(
+      chunks.map((chunk, i) => ({ id: chunkId(chunk), chunk, vector: vectors[i]! })),
+    );
+    const found = await call('change_impact', { path: 'src/store.ts', symbol: 'Store.open' });
+    expect(found.isError).toBe(false);
+    expect(found.text).toContain('Store.open (method) lines 2-2');
+    const unknown = await call('change_impact', { path: 'src/store.ts', symbol: 'Store.shut' });
+    expect(unknown.isError).toBe(true);
+  });
+
   it('method_implementations reports bad input as errors', async () => {
     const bare = await call('method_implementations', { name: 'login' });
     expect(bare.isError).toBe(true);

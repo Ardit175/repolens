@@ -17,6 +17,11 @@ export interface Chunk {
   content: string;
   /** SHA-256 of `content`, used to skip unchanged chunks on re-index. */
   hash: string;
+  /**
+   * Set for a symbol written on exactly the same lines as an earlier one of the file, such as the
+   * method in `class Base { void Run() { } }`: 1 for the second symbol, 2 for the third.
+   */
+  ordinal?: number;
 }
 
 /** A symbol found by a language adapter, before it becomes a Chunk. */

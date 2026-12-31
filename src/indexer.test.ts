@@ -50,6 +50,13 @@ describe('indexRepository', () => {
     expect(embeddings.textsEmbedded).toBe(0);
   });
 
+  it('stores a type and its method written on one line, and skips them on the next run', async () => {
+    write('a.cs', 'class Base { void Run() { } }\n');
+    expect(await index()).toMatchObject({ filesChanged: 1, chunksEmbedded: 2 });
+    expect((await store.findChunks({ path: 'a.cs' })).map((c) => c.name)).toEqual(['Base', 'Run']);
+    expect(await index()).toMatchObject({ filesUnchanged: 1, chunksEmbedded: 0 });
+  });
+
   it('re-embeds only the file that changed and replaces its old chunks', async () => {
     write('a.ts', 'export function one() { return 1; }\n');
     write('b.ts', 'export function two() { return 2; }\n');

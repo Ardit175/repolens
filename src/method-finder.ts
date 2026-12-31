@@ -30,7 +30,11 @@ function withoutComment(line: string): string {
  * The line of a type's code that declares `method`, as an offset into the code. Several languages
  * keep interface and abstract declarations inside the type's chunk instead of chunking them.
  */
-function declarationLine(content: string, method: string): number | undefined {
+function declarationLine(
+  content: string,
+  method: string,
+  isDeclaration = declares,
+): number | undefined {
   const escaped = method.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
   const word = '[\\p{L}\\p{N}_$]';
   const name = new RegExp(`(?<!${word})${escaped}(?!${word})`, 'gu');
@@ -39,7 +43,7 @@ function declarationLine(content: string, method: string): number | undefined {
     // The value of a declaration that a formatter moved to its own line.
     if (/=>?\s*$/.test(lines[i - 1] ?? '')) return false;
     return [...code.matchAll(name)].some((match) =>
-      declares(code.slice(0, match.index), code.slice(match.index + method.length)),
+      isDeclaration(code.slice(0, match.index), code.slice(match.index + method.length)),
     );
   });
   return index === -1 ? undefined : index;
@@ -52,6 +56,44 @@ function declares(before: string, after: string): boolean {
   if (before.split('(').length > before.split(')').length) return false;
   if (/\b(def|fun|fn|func)\s+$/.test(before)) return true;
   return !isValue(before) && /^\s*[(<:?!=]/.test(after);
+}
+
+/** `declares`, but not for a property: `area(): number` and `area: () => number`, not `area: number`. */
+function declaresMethod(before: string, after: string): boolean {
+  if (!declares(before, after)) return false;
+  return (
+    /\b(def|fun|fn|func)\s+$/.test(before) ||
+    /^\s*[?!]?\s*(<.*>)?\s*\(/.test(after) ||
+    /^\s*[?!]?\s*:\s*(<.*>)?\s*\(.*=>/.test(after)
+  );
+}
+
+/** Whether `other` is written inside `type`, also when both are on one line. */
+function isInside(other: Chunk, type: Chunk): boolean {
+  if (other === type || other.startLine < type.startLine || other.endLine > type.endLine) {
+    return false;
+  }
+  const sameLines = other.startLine === type.startLine && other.endLine === type.endLine;
+  return !sameLines || other.parent === type.name;
+}
+
+/**
+ * The line of the file where `type` declares `method` without a chunk of its own, as interfaces do.
+ * `chunks` are the symbols of the file. The lines of symbols inside the type are not searched: a
+ * call in one of its methods or a method of a nested type is not a declaration of this type.
+ */
+export function declaredMethodLine(
+  type: Chunk,
+  method: string,
+  chunks: Chunk[],
+): number | undefined {
+  const inner = chunks.filter((chunk) => isInside(chunk, type));
+  const own = type.content.split('\n').map((code, i) => {
+    const line = type.startLine + i;
+    return inner.some((c) => c.startLine <= line && c.endLine >= line) ? '' : code;
+  });
+  const offset = declarationLine(own.join('\n'), method, declaresMethod);
+  return offset === undefined ? undefined : type.startLine + offset;
 }
 
 /** Drops `(...)` and `<...>` groups from the inside out, so nested ones go too. */

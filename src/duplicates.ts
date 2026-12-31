@@ -101,7 +101,8 @@ async function loadCandidates(
       limit: CHUNKS_PER_FILE,
     });
     for (const chunk of found) {
-      if (chunk.kind === 'file') continue;
+      // Symbols on the same lines have the same code, so only the first one is compared.
+      if (chunk.kind === 'file' || chunk.ordinal !== undefined) continue;
       if (chunks.length >= MAX_SCANNED_CHUNKS) return { chunks, capped: true };
       chunks.push(chunk);
     }

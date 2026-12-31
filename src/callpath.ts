@@ -5,7 +5,7 @@ import {
   resolveDefinition,
   splitName,
   SymbolNotFoundError,
-} from './context.js';
+} from './symbols.js';
 import { normalisePath } from './deps.js';
 import type { GraphEdge, GraphStore } from './graph/types.js';
 import type { Language } from './language.js';

@@ -23,12 +23,8 @@ import {
   fileChurn,
   GitError,
 } from '../git.js';
-import {
-  AmbiguousSymbolError,
-  formatSymbolContext,
-  getSymbolContext,
-  SymbolNotFoundError,
-} from '../context.js';
+import { formatSymbolContext, getSymbolContext } from '../context.js';
+import { AmbiguousSymbolError, SymbolNotFoundError } from '../symbols.js';
 import { formatCallPaths, getCallPaths } from '../callpath.js';
 import { formatTypeHierarchy, getTypeHierarchy, type HierarchyDirection } from '../hierarchy.js';
 import { formatMethodImplementations, getMethodImplementations } from '../implementations.js';

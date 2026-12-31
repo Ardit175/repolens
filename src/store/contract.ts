@@ -143,6 +143,19 @@ export function runVectorStoreContract(name: string, makeStore: () => Promise<Ve
       expect(map.get('src/b.ts')).toEqual([chunkId(third)]);
     });
 
+    it('keeps symbols that share a line and returns them in source order', async () => {
+      const type = makeChunk('src/a.ts', { name: 'Base', kind: 'class' });
+      const methods = ['run', 'go'].map((name, i) =>
+        makeChunk('src/a.ts', { name, kind: 'method', parent: 'Base', ordinal: i + 1 }),
+      );
+      const all = [type, ...methods];
+      await store.upsert([...all].reverse().map((chunk) => stored(chunk, [1, 0, 0])));
+      expect(await store.findChunks({ path: 'src/a.ts' })).toEqual(all);
+      expect([...(await store.getVectors(all.map(chunkId))).keys()].sort()).toEqual(
+        all.map(chunkId).sort(),
+      );
+    });
+
     it('finds chunks by path and by name, ordered by path then line', async () => {
       await store.upsert([
         stored(makeChunk('src/b.ts', { name: 'run', startLine: 20 }), [1, 0, 0]),

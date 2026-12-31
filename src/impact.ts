@@ -1,9 +1,10 @@
-import type { SymbolKind } from './chunker/types.js';
-import { qualify } from './context.js';
+import type { Chunk, SymbolKind } from './chunker/types.js';
+import { qualify, splitName } from './symbols.js';
 import { getFileDependencies } from './deps.js';
 import type { GraphStore } from './graph/types.js';
 import { createSubtypeFinder, type HierarchyLink, type SubtypeFinder } from './hierarchy.js';
 import { compare, loadFileLinks, type FileLinks } from './map/links.js';
+import { declaredMethodLine } from './method-finder.js';
 import { createOverrideFinder, type FindOverrides } from './overrides.js';
 import type { VectorStore } from './store/types.js';
 import { TYPE_KINDS } from './type-index.js';
@@ -142,19 +143,37 @@ function unknownSymbol(
 }
 
 /** The symbols of a file in source order; fallback `file` chunks are not symbols. */
-async function loadDefinitions(store: VectorStore, path: string): Promise<Definition[]> {
+async function loadSymbols(store: VectorStore, path: string): Promise<Chunk[]> {
   const chunks = await store.findChunks({ path, limit: SYMBOL_CHUNK_LIMIT });
-  return chunks
-    .filter((chunk) => chunk.kind !== 'file')
-    .sort((a, b) => a.startLine - b.startLine)
-    .map((chunk) => ({
-      name: chunk.name,
-      ...(chunk.parent !== undefined ? { parent: chunk.parent } : {}),
-      kind: chunk.kind,
-      startLine: chunk.startLine,
-      endLine: chunk.endLine,
-      qualified: chunk.parent !== undefined ? `${chunk.parent}.${chunk.name}` : chunk.name,
-    }));
+  return chunks.filter((chunk) => chunk.kind !== 'file').sort((a, b) => a.startLine - b.startLine);
+}
+
+function toDefinition(chunk: Chunk): Definition {
+  return {
+    name: chunk.name,
+    ...(chunk.parent !== undefined ? { parent: chunk.parent } : {}),
+    kind: chunk.kind,
+    startLine: chunk.startLine,
+    endLine: chunk.endLine,
+    qualified: qualify(chunk),
+  };
+}
+
+/**
+ * Methods named `symbol` that a type of the file only declares, like those of an interface. They
+ * have no chunk in most languages, so they are read from the code of the type. The name may be
+ * `area`, `Shape.area` or, for a nested type, `Outer.Shape.area`.
+ */
+function declaredMethods(symbols: Chunk[], symbol: string): Definition[] {
+  const { name, parent } = splitName(symbol);
+  return symbols.flatMap((type) => {
+    if (!TYPE_KINDS.has(type.kind)) return [];
+    if (parent !== undefined && parent !== type.name && parent !== qualify(type)) return [];
+    const line = declaredMethodLine(type, name, symbols);
+    if (line === undefined) return [];
+    const method = { name, parent: type.name, kind: 'method' as const };
+    return [{ ...method, startLine: line, endLine: line, qualified: qualify(method) }];
+  });
 }
 
 interface Subtypes {
@@ -277,10 +296,12 @@ export async function getChangeImpact(
 
   const requested = input.symbol?.trim();
   const symbol = requested === '' ? undefined : requested;
-  let definitions = await loadDefinitions(store, start);
+  const fileSymbols = await loadSymbols(store, start);
+  let definitions = fileSymbols.map(toDefinition);
   if (symbol !== undefined) {
     const all = definitions;
     definitions = all.filter((d) => d.name === symbol || d.qualified === symbol);
+    if (definitions.length === 0) definitions = declaredMethods(fileSymbols, symbol);
     if (definitions.length === 0) throw unknownSymbol(symbol, start, all);
   }
 

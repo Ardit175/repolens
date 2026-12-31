@@ -97,22 +97,25 @@ const CHANGES_NOTE =
 interface Segment {
   start: number;
   end: number;
-  symbol: Chunk | undefined;
+  symbols: Chunk[];
 }
 
-/** The smaller line span wins; on a tie the later start. */
-function innermost(candidates: Chunk[]): Chunk | undefined {
+/**
+ * The smaller line span wins; on a tie the later start. Several are returned only when they are
+ * written on exactly the same lines, since a line diff cannot tell which of them changed.
+ */
+function innermost(candidates: Chunk[]): Chunk[] {
   let best: Chunk | undefined;
   for (const chunk of candidates) {
     const span = chunk.endLine - chunk.startLine;
     const bestSpan = best === undefined ? Infinity : best.endLine - best.startLine;
     if (span < bestSpan || (span === bestSpan && chunk.startLine > best!.startLine)) best = chunk;
   }
-  return best;
+  return candidates.filter((c) => c.startLine === best?.startLine && c.endLine === best.endLine);
 }
 
 /**
- * Cuts the lines covered by symbols into segments in which one symbol is innermost, so a range of
+ * Cuts the lines covered by symbols into segments with the same innermost symbols, so a range of
  * changed lines can be split between symbols without looking at every line.
  */
 function segmentsOf(symbols: Chunk[]): Segment[] {
@@ -123,8 +126,8 @@ function segmentsOf(symbols: Chunk[]): Segment[] {
   for (let i = 0; i + 1 < points.length; i++) {
     const start = points[i]!;
     const end = points[i + 1]! - 1;
-    const symbol = innermost(symbols.filter((s) => s.startLine <= start && s.endLine >= end));
-    segments.push({ start, end, symbol });
+    const inside = innermost(symbols.filter((s) => s.startLine <= start && s.endLine >= end));
+    segments.push({ start, end, symbols: inside });
   }
   return segments;
 }
@@ -141,18 +144,20 @@ function attribute(symbols: Chunk[], diff: FileDiff): Attribution {
   for (const range of diff.changed) {
     let inside = 0;
     for (const segment of segments) {
-      if (segment.symbol === undefined) continue;
+      if (segment.symbols.length === 0) continue;
       const overlap = Math.min(range.end, segment.end) - Math.max(range.start, segment.start) + 1;
       if (overlap <= 0) continue;
-      lines.set(segment.symbol, (lines.get(segment.symbol) ?? 0) + overlap);
+      for (const symbol of segment.symbols) {
+        lines.set(symbol, (lines.get(symbol) ?? 0) + overlap);
+      }
       inside += overlap;
     }
     outside += range.end - range.start + 1 - inside;
   }
   for (const point of diff.removedAfter) {
-    const owner = innermost(symbols.filter((s) => s.startLine <= point && s.endLine >= point + 1));
-    if (owner === undefined) outside++;
-    else lines.set(owner, (lines.get(owner) ?? 0) + 1);
+    const owners = innermost(symbols.filter((s) => s.startLine <= point && s.endLine >= point + 1));
+    if (owners.length === 0) outside++;
+    for (const owner of owners) lines.set(owner, (lines.get(owner) ?? 0) + 1);
   }
   return { lines, outside };
 }
@@ -256,7 +261,8 @@ export function passesFilters(
  * indexed chunks. Symbol chunks are chunks whose kind is not `file`.
  *
  * - Each changed line belongs to the innermost symbol that contains it (smallest line span, the
- *   later start on a tie), so a class is only listed when lines outside its methods changed. A
+ *   later start on a tie), so a class is only listed when lines outside its methods changed.
+ *   Symbols written on exactly the same lines are all listed, as a line diff cannot split them. A
  *   pure deletion after line `n` counts as one changed line for the innermost symbol that spans
  *   lines `n` and `n + 1`; with no such symbol it counts as a line outside symbols.
  * - A symbol deleted from a file that still exists is found in the base version: when

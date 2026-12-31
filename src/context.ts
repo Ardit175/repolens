@@ -3,9 +3,12 @@ import { DEFAULT_TESTS_DEPTH, isTestFile, MAX_TESTS_DEPTH } from './affected-tes
 import type { Chunk, SymbolKind } from './chunker/types.js';
 import { getFileDependencies, normalisePath } from './deps.js';
 import type { GraphEdge, GraphStore } from './graph/types.js';
+import { describeOtherParts } from './hierarchy.js';
 import type { Language } from './language.js';
 import { compare, loadFileLinks, type FileLinks } from './map/links.js';
 import type { VectorStore } from './store/types.js';
+import { checkRange, qualify, resolveDefinition, splitName } from './symbols.js';
+import { createTypeIndex, TYPE_KINDS, type TypeIndex } from './type-index.js';
 
 export interface SymbolContextInput {
   /** Symbol name, or `Parent.name` to pick a method of one class. */
@@ -40,8 +43,19 @@ export interface ContextTarget {
   endLine: number;
 }
 
+/** Another part of a C# partial type. */
+export interface ContextPart {
+  path: string;
+  startLine: number;
+  endLine: number;
+  /** Absent when one part was asked for by path, and beyond MAX_PARTS_WITH_CODE. */
+  content?: string;
+}
+
 export interface ContextCallee {
   name: string;
+  /** File of the first call, set only when several parts of a partial type are described. */
+  path?: string;
   /** Line of the first call inside the symbol. */
   line: number;
   /** Call sites inside the symbol. */
@@ -69,7 +83,10 @@ export interface ContextTest {
 }
 
 export interface SymbolContext {
+  /** For a partial type its first part, or the one in the requested file. */
   definition: ContextDefinition;
+  /** Set only for a partial type with more than one part. */
+  otherParts?: ContextPart[];
   /** Other definitions with the same name in the same file. */
   overloads: number;
   callees: ContextCallee[];
@@ -83,77 +100,13 @@ export interface SymbolContext {
 export const DEFAULT_CONTEXT_LIMIT = 20;
 export const MAX_CONTEXT_LIMIT = 50;
 export const MAX_CALLEE_DEFINITIONS = 3;
+/** Parts of a partial type whose code is shown; the places of the others are listed. */
+export const MAX_PARTS_WITH_CODE = 10;
 
 const FIND_LIMIT = 1000;
 const CALLEE_FIND_LIMIT = 50;
-const MAX_AMBIGUOUS_LISTED = 10;
 const CONTEXT_NOTE =
   'Calls are matched by name; name-only links may point at a different symbol with the same name.';
-
-/** Raised when no indexed symbol matches the name. */
-export class SymbolNotFoundError extends Error {}
-
-/** Raised when the name is defined in several files and no path was given. */
-export class AmbiguousSymbolError extends Error {}
-
-export function checkRange(name: string, value: number, max: number): void {
-  if (!Number.isInteger(value) || value < 1 || value > max) {
-    throw new RangeError(`${name} must be an integer from 1 to ${max}`);
-  }
-}
-
-export function qualify(chunk: { name: string; parent?: string | undefined }): string {
-  return chunk.parent !== undefined ? `${chunk.parent}.${chunk.name}` : chunk.name;
-}
-
-export function splitName(name: string): { name: string; parent?: string } {
-  const dot = name.lastIndexOf('.');
-  if (dot <= 0 || dot === name.length - 1) return { name };
-  return { name: name.slice(dot + 1), parent: name.slice(0, dot) };
-}
-
-export async function resolveDefinition(
-  store: VectorStore,
-  query: { name: string; parent?: string },
-  filePath: string | undefined,
-  /** Only symbols of these kinds count, for callers that need a type rather than any symbol. */
-  kinds?: ReadonlySet<SymbolKind>,
-): Promise<{ chunk: Chunk; overloads: number }> {
-  const named = (
-    await store.findChunks({
-      name: query.name,
-      ...(query.parent === undefined ? {} : { parent: query.parent }),
-      ...(filePath === undefined ? {} : { path: filePath }),
-      limit: FIND_LIMIT,
-    })
-  ).filter((chunk) => chunk.kind !== 'file');
-  const found = kinds === undefined ? named : named.filter((chunk) => kinds.has(chunk.kind));
-  const requested = query.parent === undefined ? query.name : `${query.parent}.${query.name}`;
-  if (found.length === 0 && named.length > 0) {
-    throw new SymbolNotFoundError(
-      `Symbol "${requested}" is not a type; it is indexed as a ${named[0]!.kind}. Use search_code to find the right name.`,
-    );
-  }
-  if (found.length === 0) {
-    throw new SymbolNotFoundError(
-      `Symbol "${requested}" is not indexed${filePath === undefined ? '' : ` in ${filePath}`}. Use search_code to find the right name.`,
-    );
-  }
-  const files = new Set(found.map((chunk) => chunk.path));
-  if (files.size > 1) {
-    const sorted = [...found].sort((a, b) => compare(a.path, b.path) || a.startLine - b.startLine);
-    const listed = sorted
-      .slice(0, MAX_AMBIGUOUS_LISTED)
-      .map((chunk) => `${chunk.path}:${chunk.startLine} ${qualify(chunk)}`)
-      .join(', ');
-    const more = sorted.length > MAX_AMBIGUOUS_LISTED ? ', ...' : '';
-    throw new AmbiguousSymbolError(
-      `Symbol "${requested}" is defined in ${files.size} files: ${listed}${more}. Pass path to pick one.`,
-    );
-  }
-  const ordered = [...found].sort((a, b) => a.startLine - b.startLine);
-  return { chunk: ordered[0]!, overloads: ordered.length - 1 };
-}
 
 function toTarget(chunk: Chunk): ContextTarget {
   return {
@@ -168,36 +121,85 @@ function compareTargets(a: ContextTarget, b: ContextTarget): number {
   return compare(a.path, b.path) || a.startLine - b.startLine;
 }
 
+interface Subject {
+  /** The chunks to describe: one, or every part of a partial type. */
+  chunks: Chunk[];
+  /** Other definitions with the same name in the same file. */
+  overloads: number;
+  /** Parts of the type that are only listed, because one part was asked for by path. */
+  listedParts: Chunk[];
+}
+
+/** Every part of the partial type called `name`, or nothing when the name means anything else too. */
+async function findPartialType(
+  store: VectorStore,
+  types: TypeIndex,
+  query: { name: string; parent?: string },
+): Promise<Subject | undefined> {
+  const { chunks, idOf } = await types(query.name);
+  const parts = chunks.filter((c) => query.parent === undefined || c.parent === query.parent);
+  if (parts.length < 2 || new Set(parts.map(idOf)).size > 1) return undefined;
+  const paths = new Set(parts.map((part) => part.path));
+  const named = (await store.findChunks({ ...query, limit: FIND_LIMIT })).filter(
+    (chunk) => chunk.kind !== 'file',
+  );
+  if (named.some((chunk) => !paths.has(chunk.path))) return undefined;
+  return { chunks: parts, overloads: named.length - parts.length, listedParts: [] };
+}
+
+/** Ties the name to one symbol. Without a path, a partial type is described with all its parts. */
+async function resolveSubject(
+  store: VectorStore,
+  graph: GraphStore,
+  name: string,
+  filePath: string | undefined,
+): Promise<Subject> {
+  const query = splitName(name);
+  const types = createTypeIndex(store, graph);
+  if (filePath === undefined) {
+    const partial = await findPartialType(store, types, query);
+    if (partial !== undefined) return partial;
+  }
+  const { chunk, overloads } = await resolveDefinition(store, query, filePath);
+  if (!TYPE_KINDS.has(chunk.kind)) return { chunks: [chunk], overloads, listedParts: [] };
+  const listedParts = (await types(chunk.name))
+    .partsOf(chunk)
+    .filter((part) => part.path !== chunk.path || part.startLine !== chunk.startLine);
+  const partsInFile = listedParts.filter((part) => part.path === chunk.path).length;
+  return { chunks: [chunk], overloads: overloads - partsInFile, listedParts };
+}
+
+function isWithin(edge: GraphEdge, chunk: Chunk): boolean {
+  return edge.path === chunk.path && edge.line >= chunk.startLine && edge.line <= chunk.endLine;
+}
+
 async function describeCallees(
   store: VectorStore,
   links: FileLinks,
-  definition: Chunk,
+  chunks: Chunk[],
 ): Promise<ContextCallee[]> {
+  const files = new Set(chunks.map((chunk) => chunk.path));
   const edges = links.calls
-    .filter(
-      (edge) =>
-        edge.path === definition.path &&
-        edge.line >= definition.startLine &&
-        edge.line <= definition.endLine,
-    )
-    .sort((a, b) => a.line - b.line);
-  const grouped = new Map<string, { line: number; calls: number }>();
+    .filter((edge) => chunks.some((chunk) => isWithin(edge, chunk)))
+    .sort((a, b) => compare(a.path, b.path) || a.line - b.line);
+  const grouped = new Map<string, { path: string; line: number; calls: number }>();
   for (const edge of edges) {
     const known = grouped.get(edge.target);
-    if (known === undefined) grouped.set(edge.target, { line: edge.line, calls: 1 });
+    if (known === undefined)
+      grouped.set(edge.target, { path: edge.path, line: edge.line, calls: 1 });
     else known.calls++;
   }
   const directImports = new Set(
-    links.resolved.filter((entry) => entry.from === definition.path).map((entry) => entry.to),
+    links.resolved.filter((entry) => files.has(entry.from)).map((entry) => entry.to),
   );
 
   const callees: ContextCallee[] = [];
-  for (const [name, { line, calls }] of grouped) {
+  for (const [name, { path: file, line, calls }] of grouped) {
     const targets = (await store.findChunks({ name, limit: CALLEE_FIND_LIMIT }))
       .filter((chunk) => chunk.kind !== 'file')
       .map(toTarget)
       .sort(compareTargets);
-    const sameFile = targets.filter((target) => target.path === definition.path);
+    const sameFile = targets.filter((target) => files.has(target.path));
     const imported = targets.filter((target) => directImports.has(target.path));
     let link: ContextCallee['link'] = 'unresolved';
     let chosen: ContextTarget[] = [];
@@ -206,6 +208,7 @@ async function describeCallees(
     else if (targets.length > 0) [link, chosen] = ['name-only', targets];
     callees.push({
       name,
+      ...(chunks.length > 1 ? { path: file } : {}),
       line,
       calls,
       link,
@@ -222,24 +225,20 @@ function linkRank(link: ContextLink): number {
 
 function describeCallers(
   edges: GraphEdge[],
-  definition: Chunk,
+  chunks: Chunk[],
   importerDepths: Map<string, number>,
 ): ContextCaller[] {
+  const files = new Set(chunks.map((chunk) => chunk.path));
   const callers: ContextCaller[] = [];
   for (const edge of edges) {
     if (isTestFile(edge.path)) continue;
-    const inside =
-      edge.path === definition.path &&
-      edge.line >= definition.startLine &&
-      edge.line <= definition.endLine;
-    if (inside) continue;
+    if (chunks.some((chunk) => isWithin(edge, chunk))) continue;
     const importDepth = importerDepths.get(edge.path);
-    const link: ContextLink =
-      edge.path === definition.path
-        ? 'same-file'
-        : importDepth !== undefined
-          ? 'imported'
-          : 'name-only';
+    const link: ContextLink = files.has(edge.path)
+      ? 'same-file'
+      : importDepth !== undefined
+        ? 'imported'
+        : 'name-only';
     callers.push({
       path: edge.path,
       line: edge.line,
@@ -260,17 +259,18 @@ function describeCallers(
 
 function describeTests(
   edges: GraphEdge[],
-  definition: Chunk,
+  chunks: Chunk[],
   importerDepths: Map<string, number>,
 ): ContextTest[] {
+  const files = new Set(chunks.map((chunk) => chunk.path));
   const calls = new Map<string, number>();
   for (const edge of edges) {
-    if (!isTestFile(edge.path) || edge.path === definition.path) continue;
+    if (!isTestFile(edge.path) || files.has(edge.path)) continue;
     calls.set(edge.path, (calls.get(edge.path) ?? 0) + 1);
   }
   const goPackage = (testPath: string) =>
-    definition.path.endsWith('.go') &&
-    path.posix.dirname(testPath) === path.posix.dirname(definition.path);
+    testPath.endsWith('.go') &&
+    chunks.some((chunk) => path.posix.dirname(testPath) === path.posix.dirname(chunk.path));
   const tests: ContextTest[] = [...calls].map(([testPath, count]) => ({
     path: testPath,
     calls: count,
@@ -283,11 +283,40 @@ function describeTests(
   );
 }
 
+/** Import levels from each importing file to the nearest of the described files. */
+async function loadImporterDepths(
+  store: VectorStore,
+  graph: GraphStore,
+  chunks: Chunk[],
+  depth: number,
+  links: FileLinks,
+): Promise<Map<string, number>> {
+  const depths = new Map<string, number>();
+  for (const file of new Set(chunks.map((chunk) => chunk.path))) {
+    const { importers } = await getFileDependencies(
+      store,
+      graph,
+      { path: file, direction: 'importers', depth, perLevelLimit: Infinity },
+      links,
+    );
+    for (const entry of importers) {
+      depths.set(entry.path, Math.min(entry.depth, depths.get(entry.path) ?? Infinity));
+    }
+  }
+  return depths;
+}
+
+function describePart(chunk: Chunk, withCode: boolean): ContextPart {
+  const { path: file, startLine, endLine, content } = chunk;
+  return { path: file, startLine, endLine, ...(withCode ? { content } : {}) };
+}
+
 /**
  * Gathers what an editor needs before changing one symbol: its code, what it calls, who calls it
  * and which tests call it. Calls are matched by name, so `name-only` links are guesses; a link is
- * stronger when the two files are the same or one imports the other. The links are loaded once
- * unless `input.links` is given.
+ * stronger when the two files are the same or one imports the other. The parts of a C# partial type
+ * are described as one symbol unless `path` picks one of them. The links are loaded once unless
+ * `input.links` is given.
  */
 export async function getSymbolContext(
   store: VectorStore,
@@ -302,24 +331,24 @@ export async function getSymbolContext(
   checkRange('limit', limit, MAX_CONTEXT_LIMIT);
   const requestedPath = input.path === undefined ? '' : normalisePath(input.path);
 
-  const { chunk, overloads } = await resolveDefinition(
-    store,
-    splitName(name),
-    requestedPath === '' ? undefined : requestedPath,
-  );
-  const links = input.links ?? (await loadFileLinks(store, graph));
-  const importers = await getFileDependencies(
+  const { chunks, overloads, listedParts } = await resolveSubject(
     store,
     graph,
-    { path: chunk.path, direction: 'importers', depth, perLevelLimit: Infinity },
-    links,
+    name,
+    requestedPath === '' ? undefined : requestedPath,
   );
-  const importerDepths = new Map(importers.importers.map((entry) => [entry.path, entry.depth]));
+  const chunk = chunks[0]!;
+  const otherParts = [
+    ...chunks.slice(1).map((part, i) => describePart(part, i + 1 < MAX_PARTS_WITH_CODE)),
+    ...listedParts.map((part) => describePart(part, false)),
+  ];
+  const links = input.links ?? (await loadFileLinks(store, graph));
+  const importerDepths = await loadImporterDepths(store, graph, chunks, depth, links);
 
-  const callees = await describeCallees(store, links, chunk);
+  const callees = await describeCallees(store, links, chunks);
   const sameNameEdges = links.calls.filter((edge) => edge.target === chunk.name);
-  const callers = describeCallers(sameNameEdges, chunk, importerDepths);
-  const tests = describeTests(sameNameEdges, chunk, importerDepths);
+  const callers = describeCallers(sameNameEdges, chunks, importerDepths);
+  const tests = describeTests(sameNameEdges, chunks, importerDepths);
   const callerFiles = new Set(callers.map((caller) => caller.path)).size;
 
   return {
@@ -333,6 +362,7 @@ export async function getSymbolContext(
       endLine: chunk.endLine,
       content: chunk.content,
     },
+    ...(otherParts.length === 0 ? {} : { otherParts }),
     overloads,
     callees: callees.slice(0, limit),
     callers: callers.slice(0, limit),
@@ -349,7 +379,8 @@ export async function getSymbolContext(
 
 function describeCallee(callee: ContextCallee): string {
   const times = callee.calls > 1 ? ` (${callee.calls} calls)` : '';
-  const head = `  line ${callee.line}  ${callee.name}${times}  ${callee.link}`;
+  const place = callee.path === undefined ? `line ${callee.line}` : `${callee.path}:${callee.line}`;
+  const head = `  ${place}  ${callee.name}${times}  ${callee.link}`;
   if (callee.definitions.length === 0) return head;
   const listed = callee.definitions
     .map((target) => `${target.path}:${target.startLine}-${target.endLine} ${target.qualified}`)
@@ -384,6 +415,20 @@ function section(title: string, rows: string[], total: number): string[] {
   ];
 }
 
+/** The code of the other parts of a partial type, then the places of those without code. */
+function describeParts(otherParts: ContextPart[]): string[] {
+  const shown = otherParts.filter((part) => part.content !== undefined);
+  return [
+    ...shown.flatMap((part) => [
+      `${part.path}:${part.startLine}-${part.endLine}  another part of this partial type`,
+      '```',
+      part.content!,
+      '```',
+    ]),
+    ...describeOtherParts({ otherParts: otherParts.filter((part) => part.content === undefined) }),
+  ];
+}
+
 /** Renders a symbol context as text for the terminal and for MCP clients. */
 export function formatSymbolContext(context: SymbolContext): string {
   const { definition, counts } = context;
@@ -397,6 +442,7 @@ export function formatSymbolContext(context: SymbolContext): string {
     '```',
     definition.content,
     '```',
+    ...describeParts(context.otherParts ?? []),
     ...section(`Calls (${counts.callees}):`, context.callees.map(describeCallee), counts.callees),
     ...section(
       `Called from (${plural(counts.callers, 'call site')} in ${plural(counts.callerFiles, 'file')}):`,

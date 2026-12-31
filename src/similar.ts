@@ -154,6 +154,8 @@ export async function findSimilarCode(
   for (const { chunk: source, vector } of sources) {
     for (const hit of await store.search(vector, searchLimit, filter)) {
       const target = hit.chunk;
+      // Symbols on the same lines have the same code and score; the first one stands for them all.
+      if (target.ordinal !== undefined) continue;
       const targetKey = key(target.path, target.startLine);
       if (sourceKeys.has(targetKey)) continue;
       if (input.includeSameFile !== true && target.path === path) continue;

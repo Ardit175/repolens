@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AmbiguousSymbolError } from './context.js';
+import { AmbiguousSymbolError } from './symbols.js';
 import { formatTypeHierarchy, getTypeHierarchy } from './hierarchy.js';
 import { formatMethodImplementations, getMethodImplementations } from './implementations.js';
 import { indexSources } from './testing.js';

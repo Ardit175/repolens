@@ -1,5 +1,5 @@
 import type { Chunk, SymbolKind } from './chunker/types.js';
-import { qualify, resolveDefinition, splitName } from './context.js';
+import { qualify, resolveDefinition, splitName } from './symbols.js';
 import type { GraphEdge, GraphStore } from './graph/types.js';
 import { EDGE_LIMIT } from './map/links.js';
 import type { VectorStore } from './store/types.js';
