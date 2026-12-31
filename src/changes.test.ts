@@ -202,6 +202,24 @@ describe('attribution', () => {
     expect(file.outsideSymbols).toBe(2);
   });
 
+  it('lists every symbol written on the changed line', async () => {
+    const files: Record<string, SymbolSpec[]> = {
+      'src/a.ts': [
+        { name: 'Base', kind: 'class', start: 3, end: 3 },
+        { name: 'run', kind: 'method', parent: 'Base', start: 3, end: 3 },
+      ],
+    };
+    const result = await run({ files, calls: [['src/b.ts', 'run', 7]] }, [
+      diff('src/a.ts', [[3, 4]]),
+    ]);
+    const file = result.files[0]!;
+    expect(file.symbols.map((s) => [s.name, s.changedLines, s.callSites])).toEqual([
+      ['Base', 1, 0],
+      ['run', 1, 1],
+    ]);
+    expect(file.outsideSymbols).toBe(1);
+  });
+
   it('breaks ties between equal spans by the later start', async () => {
     const result = await run(
       {

@@ -105,6 +105,16 @@ describe('findSimilarCode', () => {
     expect((await similar(store, { minScore: 0.95 })).matches).toHaveLength(1);
   });
 
+  it('names a one-line match by its first symbol', async () => {
+    const run = { name: 'run', parent: 'Base', kind: 'method', ordinal: 1 } as const;
+    const store = await setup([
+      A_LOAD,
+      { path: 'src/z.ts', vector: [1, 0, 0], chunk: run },
+      { path: 'src/z.ts', vector: [1, 0, 0], chunk: { name: 'Base', kind: 'class' } },
+    ]);
+    expect((await similar(store)).matches.map((m) => m.name)).toEqual(['Base']);
+  });
+
   it('compares only one symbol in symbol mode', async () => {
     const store = await setup([A_LOAD, A_LOGIN, B_PARSE, C_SIGN]);
     const result = await similar(store, { symbol: 'loadConfig' });

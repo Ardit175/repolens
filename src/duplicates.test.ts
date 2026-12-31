@@ -122,6 +122,16 @@ describe('findDuplicateCode', () => {
     ]);
   });
 
+  it('does not call a one-line class a duplicate of its own method', async () => {
+    const oneLine = (path: string): Item[] => [
+      { path, vector: [1, 0, 0], chunk: { name: 'Base', kind: 'class' } },
+      { path, vector: [1, 0, 0], chunk: { name: 'run', parent: 'Base', ordinal: 1 } },
+    ];
+    expect((await duplicates(await setup(oneLine('src/a.ts')))).groups).toEqual([]);
+    const copied = await duplicates(await setup([...oneLine('src/a.ts'), ...oneLine('src/b.ts')]));
+    expect(locations(copied)).toEqual([['src/a.ts:1', 'src/b.ts:1']]);
+  });
+
   it('uses the default min score of 0.95', async () => {
     const store = await setup([A, { path: 'src/e.ts', vector: [1, 0.4, 0] }]);
     const result = await findDuplicateCode(store, {});
