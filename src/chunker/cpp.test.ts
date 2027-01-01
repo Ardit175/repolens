@@ -17,6 +17,7 @@ describe('C++ chunking', () => {
       'method:Circle.Circle',
       'method:Circle.area',
       'class:Tag',
+      'members:Circle',
       'method:Circle.grow',
       'function:square',
       'function:make',

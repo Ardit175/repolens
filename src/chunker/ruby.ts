@@ -1,4 +1,5 @@
 import type { Node } from 'web-tree-sitter';
+import { laterMembers, type RowSpan } from './members.js';
 import type { RawSymbol, SymbolKind } from './types.js';
 
 const TYPES: Record<string, SymbolKind> = {
@@ -7,6 +8,9 @@ const TYPES: Record<string, SymbolKind> = {
 };
 
 const METHODS = new Set(['method', 'singleton_method']);
+
+/** Bare keywords that change the visibility of what follows and declare nothing themselves. */
+const VISIBILITY = new Set(['private', 'protected', 'public', 'module_function']);
 
 /** Start row of a node, extended upwards over comments that sit directly above it. */
 function startRowWithComments(node: Node): number {
@@ -35,6 +39,7 @@ function typeSymbols(decl: Node, parent?: string): RawSymbol[] {
   if (parent) self.parent = parent;
 
   const members: RawSymbol[] = [];
+  const others: RowSpan[] = [];
   let firstMemberRow: number | undefined;
   for (const member of decl.childForFieldName('body')?.namedChildren ?? []) {
     if (!member) continue;
@@ -55,12 +60,16 @@ function typeSymbols(decl: Node, parent?: string): RawSymbol[] {
         endRow: member.endPosition.row,
       });
       firstMemberRow ??= methodStart;
+    } else if (member.type !== 'comment' && !VISIBILITY.has(member.text)) {
+      others.push({ startRow: startRowWithComments(member), endRow: member.endPosition.row });
     }
   }
-  // The type chunk stops where its first method or nested type starts, so they are not embedded twice.
+  // The type chunk stops where its first method or nested type starts, so they are not embedded
+  // twice. What the type declares after that point goes into `members` chunks.
   const typeEnd =
     firstMemberRow === undefined ? self.endRow : Math.max(startRow, firstMemberRow - 1);
-  return [{ ...self, endRow: typeEnd }, ...members];
+  const type = { ...self, endRow: typeEnd };
+  return [type, ...members, ...laterMembers(type, members, others)];
 }
 
 /**

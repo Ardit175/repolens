@@ -9,7 +9,7 @@ import { chunkFile } from '../chunker/index.js';
 import { extractGraph } from '../graph/index.js';
 import type { Runtime } from '../runtime.js';
 import { chunkId } from '../store/index.js';
-import { FakeEmbeddingProvider } from '../testing.js';
+import { FakeEmbeddingProvider, indexSources } from '../testing.js';
 import { SOURCES, seededRuntime } from './fixtures.js';
 import { TOOL_NAMES, type ToolName } from '../toolsets.js';
 import { createServer } from './server.js';
@@ -1178,5 +1178,32 @@ describe('repolens MCP server', () => {
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain('qdrant is down');
     await other.close();
+  });
+
+  it('shows a C# property written below the constructor with its class', async () => {
+    const { store, graph } = await indexSources('csharp', {
+      'Order.cs': `public class Order
+{
+    public Order() { }
+    public string Note { get; set; }
+}
+`,
+    });
+    // The server reads its stores on every call.
+    Object.assign(runtime, { store, graph });
+
+    const symbol = await call('get_symbol', { name: 'Order' });
+    expect(symbol.text).toContain('Order.cs:1-2  Order (class, csharp)');
+    expect(symbol.text).toContain(
+      'Order.cs:4-4  Order (members, csharp)\n```csharp\n    public string Note { get; set; }',
+    );
+    const file = await call('file_context', { path: 'Order.cs' });
+    expect(file.text).toContain('- Order (members) lines 4-4');
+    const graphed = await call('call_graph', { name: 'Order', direction: 'callees' });
+    expect(graphed.isError).toBe(false);
+    const context = await call('symbol_context', { name: 'Order' });
+    expect(context.text).toContain(
+      'Order.cs:4-4  more members of Order\n```\n    public string Note { get; set; }',
+    );
   });
 });

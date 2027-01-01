@@ -1,4 +1,5 @@
 import type { Node } from 'web-tree-sitter';
+import { laterMembers, type RowSpan } from './members.js';
 import type { RawSymbol, SymbolKind } from './types.js';
 
 const COMMENTS = ['comment', 'block_comment'];
@@ -62,11 +63,15 @@ function function_(
   return symbol;
 }
 
-/** Symbols found among the members of a body, with `parent` as the nearest enclosing type. */
+/**
+ * Symbols found among the members of a body, with `parent` as the nearest enclosing type. The rows
+ * of the other members are added to `others`, which only the body of a type passes.
+ */
 function memberSymbols(
   container: Node,
   parent: string | undefined,
   comments: Map<number, number>,
+  others?: RowSpan[],
 ): RawSymbol[] {
   const symbols: RawSymbol[] = [];
   for (const node of container.namedChildren) {
@@ -79,6 +84,9 @@ function memberSymbols(
     } else if (node.type === 'package_clause') {
       const body = node.namedChildren.find((c) => c?.type === 'template_body');
       if (body) symbols.push(...memberSymbols(body, parent, comments));
+    } else if (!COMMENTS.includes(node.type)) {
+      const startRow = startRowWithComments(node, comments);
+      others?.push({ startRow, endRow: node.endPosition.row });
     }
   }
   return symbols;
@@ -94,11 +102,14 @@ function typeSymbols(decl: Node, comments: Map<number, number>): RawSymbol[] {
     return [{ name, kind: 'interface', startRow, endRow: decl.endPosition.row }];
   }
   const body = decl.namedChildren.find((c) => c?.type === 'template_body');
-  const members = body ? memberSymbols(body, name, comments) : [];
-  // The type chunk stops where its first function or nested type starts, so nothing is embedded twice.
+  const others: RowSpan[] = [];
+  const members = body ? memberSymbols(body, name, comments, others) : [];
+  // The type chunk stops where its first function or nested type starts, so nothing is embedded
+  // twice. What the type declares after that point goes into `members` chunks.
   const first = members[0];
   const endRow = first ? Math.max(startRow, first.startRow - 1) : decl.endPosition.row;
-  return [{ name, kind: typeKind(decl), startRow, endRow }, ...members];
+  const type: RawSymbol = { name, kind: typeKind(decl), startRow, endRow };
+  return [type, ...members, ...laterMembers(type, members, others)];
 }
 
 /**

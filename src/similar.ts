@@ -1,6 +1,7 @@
 import type { Chunk } from './chunker/types.js';
 import { normalisePath, toDirectoryPrefix, UnknownFileError } from './deps.js';
 import { UnknownSymbolError } from './impact.js';
+import { isSymbol } from './members.js';
 import { chunkId } from './store/ids.js';
 import type { SearchFilter, VectorStore } from './store/types.js';
 
@@ -76,7 +77,7 @@ function unknownFile(path: string): UnknownFileError {
 }
 
 function unknownSymbol(symbol: string, path: string, chunks: Chunk[]): UnknownSymbolError {
-  const names = chunks.filter((c) => c.kind !== 'file').map(qualified);
+  const names = chunks.filter(isSymbol).map(qualified);
   const listed = names.slice(0, MAX_LISTED_SYMBOLS).join(', ');
   const more = names.length > MAX_LISTED_SYMBOLS ? ', ...' : '';
   const hint =
@@ -95,7 +96,8 @@ function validate(limit: number, minScore: number): void {
 
 /**
  * The chunks of the file to compare: all of them, or those that match `symbol`. Fallback `file`
- * chunks are not symbols, so a symbol never matches them. Cut to MAX_SOURCE_CHUNKS.
+ * chunks are not symbols, so a symbol never matches them. A type is compared with its `members`
+ * chunks, which have its name. Cut to MAX_SOURCE_CHUNKS.
  */
 async function loadSources(
   store: VectorStore,

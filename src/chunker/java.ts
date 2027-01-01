@@ -1,4 +1,5 @@
 import type { Node } from 'web-tree-sitter';
+import { laterMembers, type RowSpan } from './members.js';
 import type { RawSymbol, SymbolKind } from './types.js';
 
 const TYPES: Record<string, SymbolKind> = {
@@ -35,31 +36,33 @@ function typeSymbols(decl: Node, kind: SymbolKind, parent?: string): RawSymbol[]
   const endRow = decl.endPosition.row;
   const self: RawSymbol = { name, kind, startRow, endRow };
   if (parent) self.parent = parent;
-  if (kind !== 'class') return [self];
+  if (kind === 'enum') return [self];
 
   const members: RawSymbol[] = [];
+  const others: RowSpan[] = [];
   const body = decl.childForFieldName('body');
   for (const member of body?.namedChildren ?? []) {
     if (!member) continue;
     const memberKind = TYPES[member.type];
     if (memberKind) {
       members.push(...typeSymbols(member, memberKind, name));
-    } else if (METHODS.has(member.type)) {
-      const methodName = nameOf(member);
-      if (!methodName) continue;
-      members.push({
-        name: methodName,
-        kind: 'method',
-        parent: name,
-        startRow: startRowWithComments(member),
-        endRow: member.endPosition.row,
-      });
+      continue;
+    }
+    if (COMMENTS.has(member.type)) continue;
+    const span = { startRow: startRowWithComments(member), endRow: member.endPosition.row };
+    const methodName = METHODS.has(member.type) ? nameOf(member) : undefined;
+    // The methods of an interface are its contract and stay in its chunk.
+    if (kind === 'class' && methodName) {
+      members.push({ name: methodName, kind: 'method', parent: name, ...span });
+    } else {
+      others.push(span);
     }
   }
-  // The type chunk stops where its first method starts, so methods are not embedded twice.
-  const firstMethod = members.find((m) => m.kind === 'method' && m.parent === name);
-  const typeEnd = firstMethod ? Math.max(startRow, firstMethod.startRow - 1) : endRow;
-  return [{ ...self, endRow: typeEnd }, ...members];
+  // The type chunk stops where its first method or nested type starts, so nothing is embedded
+  // twice. What the type declares after that point goes into `members` chunks.
+  const first = members[0];
+  const type = { ...self, endRow: first ? Math.max(startRow, first.startRow - 1) : endRow };
+  return [type, ...members, ...laterMembers(type, members, others)];
 }
 
 /** Finds types (with their methods and constructors) in a Java file. */

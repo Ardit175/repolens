@@ -1,6 +1,7 @@
 import { isTestFile } from './affected-tests.js';
 import type { Chunk } from './chunker/types.js';
 import { toDirectoryPrefix } from './deps.js';
+import { isSymbol } from './members.js';
 import { chunkId } from './store/ids.js';
 import type { SearchFilter, VectorStore } from './store/types.js';
 
@@ -80,8 +81,9 @@ function compare(a: string, b: string): number {
 }
 
 /**
- * The chunks to compare, in path order. Fallback `file` chunks are left out, and so are test files
- * unless asked for. Stops at MAX_SCANNED_CHUNKS.
+ * The symbols to compare, in path order. Fallback `file` chunks are left out, and so are `members`
+ * chunks, since short lists of fields look alike without being copies, and test files unless asked
+ * for. Stops at MAX_SCANNED_CHUNKS.
  */
 async function loadCandidates(
   store: VectorStore,
@@ -102,7 +104,7 @@ async function loadCandidates(
     });
     for (const chunk of found) {
       // Symbols on the same lines have the same code, so only the first one is compared.
-      if (chunk.kind === 'file' || chunk.ordinal !== undefined) continue;
+      if (!isSymbol(chunk) || chunk.ordinal !== undefined) continue;
       if (chunks.length >= MAX_SCANNED_CHUNKS) return { chunks, capped: true };
       chunks.push(chunk);
     }

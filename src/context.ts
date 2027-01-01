@@ -6,8 +6,9 @@ import type { GraphEdge, GraphStore } from './graph/types.js';
 import { describeOtherParts } from './hierarchy.js';
 import type { Language } from './language.js';
 import { compare, loadFileLinks, type FileLinks } from './map/links.js';
+import { membersOfType } from './members.js';
 import type { VectorStore } from './store/types.js';
-import { checkRange, qualify, resolveDefinition, splitName } from './symbols.js';
+import { checkRange, findSymbols, qualify, resolveDefinition, splitName } from './symbols.js';
 import { createTypeIndex, TYPE_KINDS, type TypeIndex } from './type-index.js';
 
 export interface SymbolContextInput {
@@ -43,12 +44,15 @@ export interface ContextTarget {
   endLine: number;
 }
 
-/** Another part of a C# partial type. */
+/**
+ * A further place that belongs to the described symbol: another part of a C# partial type, another
+ * declaration of a method in such a type, or more members of a type.
+ */
 export interface ContextPart {
   path: string;
   startLine: number;
   endLine: number;
-  /** Absent when one part was asked for by path, and beyond MAX_PARTS_WITH_CODE. */
+  /** Absent for parts left out because one was asked for by path, and beyond MAX_PARTS_WITH_CODE. */
   content?: string;
 }
 
@@ -83,10 +87,18 @@ export interface ContextTest {
 }
 
 export interface SymbolContext {
-  /** For a partial type its first part, or the one in the requested file. */
+  /**
+   * For a partial type its first part, or the one in the requested file. For a method written in
+   * several parts of a partial type, its first declaration.
+   */
   definition: ContextDefinition;
-  /** Set only for a partial type with more than one part. */
+  /** Set only for a partial type with more than one part, and for a method of one with several. */
   otherParts?: ContextPart[];
+  /**
+   * Code of the described type that is written after its first method or nested type, by path and
+   * line; code for at most MAX_PARTS_WITH_CODE of them.
+   */
+  members?: ContextPart[];
   /** Other definitions with the same name in the same file. */
   overloads: number;
   callees: ContextCallee[];
@@ -122,7 +134,7 @@ function compareTargets(a: ContextTarget, b: ContextTarget): number {
 }
 
 interface Subject {
-  /** The chunks to describe: one, or every part of a partial type. */
+  /** The symbols to describe: one, every part of a partial type, or every place of its method. */
   chunks: Chunk[];
   /** Other definitions with the same name in the same file. */
   overloads: number;
@@ -140,14 +152,44 @@ async function findPartialType(
   const parts = chunks.filter((c) => query.parent === undefined || c.parent === query.parent);
   if (parts.length < 2 || new Set(parts.map(idOf)).size > 1) return undefined;
   const paths = new Set(parts.map((part) => part.path));
-  const named = (await store.findChunks({ ...query, limit: FIND_LIMIT })).filter(
-    (chunk) => chunk.kind !== 'file',
-  );
+  const named = await findSymbols(store, query);
   if (named.some((chunk) => !paths.has(chunk.path))) return undefined;
   return { chunks: parts, overloads: named.length - parts.length, listedParts: [] };
 }
 
-/** Ties the name to one symbol. Without a path, a partial type is described with all its parts. */
+/** The part of a type that a method is written in: the last one above it in its file. */
+function partAround(parts: Chunk[], method: Chunk): Chunk | undefined {
+  return parts
+    .filter((part) => part.path === method.path && part.startLine <= method.startLine)
+    .sort((a, b) => b.startLine - a.startLine)[0];
+}
+
+/**
+ * Every place of a method that is written in several files of one partial type, such as a C#
+ * partial method or overloads split over the parts. Nothing when the name means anything else too.
+ */
+async function findPartialMethod(
+  store: VectorStore,
+  types: TypeIndex,
+  query: { name: string; parent?: string },
+): Promise<Subject | undefined> {
+  const methods = await findSymbols(store, query);
+  if (new Set(methods.map((method) => method.path)).size < 2) return undefined;
+  const owners = new Set<string>();
+  for (const method of methods) {
+    if (method.kind !== 'method' || method.parent === undefined) return undefined;
+    const { chunks, idOf } = await types(method.parent);
+    const part = partAround(chunks, method);
+    if (part === undefined) return undefined;
+    owners.add(idOf(part));
+  }
+  return owners.size === 1 ? { chunks: methods, overloads: 0, listedParts: [] } : undefined;
+}
+
+/**
+ * Ties the name to one symbol. Without a path, a partial type is described with all its parts, and
+ * a method of one with all its places.
+ */
 async function resolveSubject(
   store: VectorStore,
   graph: GraphStore,
@@ -157,7 +199,9 @@ async function resolveSubject(
   const query = splitName(name);
   const types = createTypeIndex(store, graph);
   if (filePath === undefined) {
-    const partial = await findPartialType(store, types, query);
+    const partial =
+      (await findPartialType(store, types, query)) ??
+      (await findPartialMethod(store, types, query));
     if (partial !== undefined) return partial;
   }
   const { chunk, overloads } = await resolveDefinition(store, query, filePath);
@@ -169,6 +213,16 @@ async function resolveSubject(
   return { chunks: [chunk], overloads: overloads - partsInFile, listedParts };
 }
 
+/** The `members` chunks of the described types, and of no other part of them. */
+async function loadMembers(store: VectorStore, chunks: Chunk[]): Promise<Chunk[]> {
+  const members: Chunk[] = [];
+  for (const type of chunks.filter((chunk) => TYPE_KINDS.has(chunk.kind))) {
+    const named = await store.findChunks({ name: type.name, path: type.path, limit: FIND_LIMIT });
+    members.push(...membersOfType(type, named));
+  }
+  return members;
+}
+
 function isWithin(edge: GraphEdge, chunk: Chunk): boolean {
   return edge.path === chunk.path && edge.line >= chunk.startLine && edge.line <= chunk.endLine;
 }
@@ -176,11 +230,13 @@ function isWithin(edge: GraphEdge, chunk: Chunk): boolean {
 async function describeCallees(
   store: VectorStore,
   links: FileLinks,
-  chunks: Chunk[],
+  /** The described symbols with the `members` chunks of the types among them. */
+  code: Chunk[],
+  severalParts: boolean,
 ): Promise<ContextCallee[]> {
-  const files = new Set(chunks.map((chunk) => chunk.path));
+  const files = new Set(code.map((chunk) => chunk.path));
   const edges = links.calls
-    .filter((edge) => chunks.some((chunk) => isWithin(edge, chunk)))
+    .filter((edge) => code.some((chunk) => isWithin(edge, chunk)))
     .sort((a, b) => compare(a.path, b.path) || a.line - b.line);
   const grouped = new Map<string, { path: string; line: number; calls: number }>();
   for (const edge of edges) {
@@ -195,8 +251,7 @@ async function describeCallees(
 
   const callees: ContextCallee[] = [];
   for (const [name, { path: file, line, calls }] of grouped) {
-    const targets = (await store.findChunks({ name, limit: CALLEE_FIND_LIMIT }))
-      .filter((chunk) => chunk.kind !== 'file')
+    const targets = (await findSymbols(store, { name }, CALLEE_FIND_LIMIT))
       .map(toTarget)
       .sort(compareTargets);
     const sameFile = targets.filter((target) => files.has(target.path));
@@ -208,7 +263,7 @@ async function describeCallees(
     else if (targets.length > 0) [link, chosen] = ['name-only', targets];
     callees.push({
       name,
-      ...(chunks.length > 1 ? { path: file } : {}),
+      ...(severalParts ? { path: file } : {}),
       line,
       calls,
       link,
@@ -314,9 +369,9 @@ function describePart(chunk: Chunk, withCode: boolean): ContextPart {
 /**
  * Gathers what an editor needs before changing one symbol: its code, what it calls, who calls it
  * and which tests call it. Calls are matched by name, so `name-only` links are guesses; a link is
- * stronger when the two files are the same or one imports the other. The parts of a C# partial type
- * are described as one symbol unless `path` picks one of them. The links are loaded once unless
- * `input.links` is given.
+ * stronger when the two files are the same or one imports the other. The parts of a C# partial type,
+ * and a method written in several of them, are described as one symbol unless `path` picks one. A
+ * type comes with its `members` chunks. The links are loaded once unless `input.links` is given.
  */
 export async function getSymbolContext(
   store: VectorStore,
@@ -342,12 +397,14 @@ export async function getSymbolContext(
     ...chunks.slice(1).map((part, i) => describePart(part, i + 1 < MAX_PARTS_WITH_CODE)),
     ...listedParts.map((part) => describePart(part, false)),
   ];
+  const members = await loadMembers(store, chunks);
+  const code = [...chunks, ...members];
   const links = input.links ?? (await loadFileLinks(store, graph));
   const importerDepths = await loadImporterDepths(store, graph, chunks, depth, links);
 
-  const callees = await describeCallees(store, links, chunks);
+  const callees = await describeCallees(store, links, code, chunks.length > 1);
   const sameNameEdges = links.calls.filter((edge) => edge.target === chunk.name);
-  const callers = describeCallers(sameNameEdges, chunks, importerDepths);
+  const callers = describeCallers(sameNameEdges, code, importerDepths);
   const tests = describeTests(sameNameEdges, chunks, importerDepths);
   const callerFiles = new Set(callers.map((caller) => caller.path)).size;
 
@@ -363,6 +420,9 @@ export async function getSymbolContext(
       content: chunk.content,
     },
     ...(otherParts.length === 0 ? {} : { otherParts }),
+    ...(members.length === 0
+      ? {}
+      : { members: members.map((part, i) => describePart(part, i < MAX_PARTS_WITH_CODE)) }),
     overloads,
     callees: callees.slice(0, limit),
     callers: callers.slice(0, limit),
@@ -415,17 +475,50 @@ function section(title: string, rows: string[], total: number): string[] {
   ];
 }
 
-/** The code of the other parts of a partial type, then the places of those without code. */
-function describeParts(otherParts: ContextPart[]): string[] {
-  const shown = otherParts.filter((part) => part.content !== undefined);
-  return [
-    ...shown.flatMap((part) => [
-      `${part.path}:${part.startLine}-${part.endLine}  another part of this partial type`,
+/** The code of each part under a header line, for the parts that come with code. */
+function codeBlocks(parts: ContextPart[], label: string): string[] {
+  return parts
+    .filter((part) => part.content !== undefined)
+    .flatMap((part) => [
+      `${part.path}:${part.startLine}-${part.endLine}  ${label}`,
       '```',
       part.content!,
       '```',
-    ]),
-    ...describeOtherParts({ otherParts: otherParts.filter((part) => part.content === undefined) }),
+    ]);
+}
+
+function withoutCode(parts: ContextPart[]): ContextPart[] {
+  return parts.filter((part) => part.content === undefined);
+}
+
+/** `path:start-end` of the first parts, with the total when there are more. */
+function listPlaces(parts: ContextPart[]): string {
+  const listed = parts
+    .slice(0, MAX_PARTS_WITH_CODE)
+    .map((part) => `${part.path}:${part.startLine}-${part.endLine}`);
+  const more = parts.length > listed.length ? `, ... (${parts.length} in total)` : '';
+  return `${listed.join(', ')}${more}`;
+}
+
+/** The other parts of a partial type, or the other places of a method of one. */
+function describeParts(otherParts: ContextPart[], kind: SymbolKind): string[] {
+  const isMethod = kind === 'method';
+  const label = isMethod ? 'also in this partial type' : 'another part of this partial type';
+  const listed = withoutCode(otherParts);
+  return [
+    ...codeBlocks(otherParts, label),
+    ...(isMethod && listed.length > 0
+      ? [`Also in this partial type: ${listPlaces(listed)}`]
+      : describeOtherParts({ otherParts: listed })),
+  ];
+}
+
+/** The code of a type that follows its first method or nested type. */
+function describeMembers(members: ContextPart[], type: string): string[] {
+  const listed = withoutCode(members);
+  return [
+    ...codeBlocks(members, `more members of ${type}`),
+    ...(listed.length > 0 ? [`More members of ${type} without code: ${listPlaces(listed)}`] : []),
   ];
 }
 
@@ -442,7 +535,8 @@ export function formatSymbolContext(context: SymbolContext): string {
     '```',
     definition.content,
     '```',
-    ...describeParts(context.otherParts ?? []),
+    ...describeParts(context.otherParts ?? [], definition.kind),
+    ...describeMembers(context.members ?? [], qualify(definition)),
     ...section(`Calls (${counts.callees}):`, context.callees.map(describeCallee), counts.callees),
     ...section(
       `Called from (${plural(counts.callers, 'call site')} in ${plural(counts.callerFiles, 'file')}):`,

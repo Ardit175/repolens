@@ -9,6 +9,7 @@ import type { GraphStore } from './graph/types.js';
 import { MAX_CALL_EDGES } from './impact.js';
 import { detectLanguage, type Language } from './language.js';
 import { compare } from './map/links.js';
+import { isSymbol, membersOfType, ownerOfMembers } from './members.js';
 import type { VectorStore } from './store/types.js';
 
 export type SymbolChange = 'added' | 'modified' | 'removed';
@@ -162,21 +163,54 @@ function attribute(symbols: Chunk[], diff: FileDiff): Attribution {
   return { lines, outside };
 }
 
+/** Adds the lines of each `members` chunk to its type, so a type is listed once. */
+function creditTypes(lines: Map<Chunk, number>, chunks: Chunk[]): Map<Chunk, number> {
+  const credited = new Map<Chunk, number>();
+  for (const [chunk, count] of lines) {
+    const symbol = chunk.kind === 'members' ? ownerOfMembers(chunk, chunks) : chunk;
+    if (symbol !== undefined) credited.set(symbol, (credited.get(symbol) ?? 0) + count);
+  }
+  return credited;
+}
+
+/** All the chunks that hold the code of a symbol: its own and, for a type, its `members` chunks. */
+function codeOf(symbol: Chunk, chunks: Chunk[]): Chunk[] {
+  return [symbol, ...membersOfType(symbol, chunks)];
+}
+
+function lineCount(chunk: Chunk): number {
+  return chunk.endLine - chunk.startLine + 1;
+}
+
+function linesWithin(ranges: LineRange[], chunk: Chunk): number {
+  let lines = 0;
+  for (const range of ranges) {
+    lines += Math.max(
+      0,
+      Math.min(range.end, chunk.endLine) - Math.max(range.start, chunk.startLine) + 1,
+    );
+  }
+  return lines;
+}
+
 function symbolKey(chunk: Chunk): string {
   return JSON.stringify([chunk.kind, chunk.parent ?? null, chunk.name]);
 }
 
 /**
  * The symbols of the base version of a file that no longer exist. Old symbols with a line in
- * `removed` are candidates; per identity key (kind, parent, name) as many candidates are taken as
- * the base has more symbols with that key than the current file, those with the most removed lines
- * first. Each is paired with the number of its lines that were removed.
+ * `removed`, counting the lines of a type's `members` chunks, are candidates; per identity key
+ * (kind, parent, name) as many candidates are taken as the base has more symbols with that key than
+ * the current file, those with the most removed lines first. Each is paired with the number of its
+ * lines that were removed.
  */
 function removedSymbols(
-  old: Chunk[],
-  current: Chunk[],
+  oldChunks: Chunk[],
+  currentChunks: Chunk[],
   removed: LineRange[],
 ): Array<{ chunk: Chunk; lines: number }> {
+  const old = oldChunks.filter(isSymbol);
+  const current = currentChunks.filter(isSymbol);
   const currentCount = new Map<string, number>();
   for (const chunk of current) {
     const key = symbolKey(chunk);
@@ -189,13 +223,10 @@ function removedSymbols(
   }
   const candidates = new Map<string, Array<{ chunk: Chunk; lines: number }>>();
   for (const chunk of old) {
-    let lines = 0;
-    for (const range of removed) {
-      lines += Math.max(
-        0,
-        Math.min(range.end, chunk.endLine) - Math.max(range.start, chunk.startLine) + 1,
-      );
-    }
+    const lines = codeOf(chunk, oldChunks).reduce(
+      (total, part) => total + linesWithin(removed, part),
+      0,
+    );
     if (lines === 0) continue;
     const key = symbolKey(chunk);
     candidates.set(key, [...(candidates.get(key) ?? []), { chunk, lines }]);
@@ -258,13 +289,15 @@ export function passesFilters(
  *
  * The index is assumed to reflect the working tree (as with `serve --watch` or after
  * `repolens index`), so the new-side lines of the diff are matched against the line ranges of the
- * indexed chunks. Symbol chunks are chunks whose kind is not `file`.
+ * indexed chunks. Symbol chunks are chunks whose kind is neither `file` nor `members`.
  *
  * - Each changed line belongs to the innermost symbol that contains it (smallest line span, the
  *   later start on a tie), so a class is only listed when lines outside its methods changed.
  *   Symbols written on exactly the same lines are all listed, as a line diff cannot split them. A
  *   pure deletion after line `n` counts as one changed line for the innermost symbol that spans
  *   lines `n` and `n + 1`; with no such symbol it counts as a line outside symbols.
+ * - A line of a `members` chunk is a changed line of the type it belongs to, which is listed once.
+ *   A type is `added` only when all its chunks are; when it is removed, its lines include them.
  * - A symbol deleted from a file that still exists is found in the base version: when
  *   `readBaseFile` is given and the file is modified with removed lines, the base text is chunked
  *   and each old symbol with at least one removed line is a candidate. Symbols are matched with
@@ -339,7 +372,7 @@ export async function getChangedSymbols(
       unindexed.push(diff.path);
       continue;
     }
-    const symbols = chunks.filter((chunk) => chunk.kind !== 'file');
+    const symbols = chunks.filter(isSymbol);
     symbols.sort(
       (a, b) => a.startLine - b.startLine || b.endLine - a.endLine || compare(a.name, b.name),
     );
@@ -360,28 +393,34 @@ export async function getChangedSymbols(
     }
     if (diff.status === 'deleted') {
       for (const chunk of symbols) {
-        file.symbols.push(await describe(chunk, 'removed', chunk.endLine - chunk.startLine + 1));
+        const size = codeOf(chunk, chunks).reduce((total, part) => total + lineCount(part), 0);
+        file.symbols.push(await describe(chunk, 'removed', size));
       }
       all.push(file);
       continue;
     }
     file.stale = await isStale(chunks, diff.path, input.readFile);
-    const { lines, outside } = attribute(symbols, diff);
-    file.outsideSymbols = outside;
+    const code = chunks.filter((chunk) => chunk.kind !== 'file');
+    const attributed = attribute(code, diff);
+    const lines = creditTypes(attributed.lines, chunks);
+    file.outsideSymbols = attributed.outside;
     for (const chunk of symbols) {
       const changedLines = lines.get(chunk);
       if (changedLines === undefined) continue;
-      const change = diff.status === 'added' || covers(diff.changed, chunk) ? 'added' : 'modified';
+      const isNew = codeOf(chunk, chunks).every((part) => covers(diff.changed, part));
+      const change = diff.status === 'added' || isNew ? 'added' : 'modified';
       file.symbols.push(await describe(chunk, change, changedLines));
     }
     if (input.readBaseFile !== undefined && diff.status === 'modified' && diff.removed.length > 0) {
       const baseText = await input.readBaseFile(diff.path);
       if (baseText !== undefined) {
         const indexed = chunks[0]!.language;
-        const old = (
-          await chunkFile(diff.path, indexed === 'unknown' ? undefined : indexed, baseText)
-        ).filter((chunk) => chunk.kind !== 'file');
-        for (const { chunk, lines: removedLines } of removedSymbols(old, symbols, diff.removed)) {
+        const old = await chunkFile(
+          diff.path,
+          indexed === 'unknown' ? undefined : indexed,
+          baseText,
+        );
+        for (const { chunk, lines: removedLines } of removedSymbols(old, chunks, diff.removed)) {
           file.symbols.push({ ...(await describe(chunk, 'removed', removedLines)), base: true });
         }
         file.symbols.sort(

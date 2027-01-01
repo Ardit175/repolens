@@ -1,4 +1,5 @@
 import type { Node } from 'web-tree-sitter';
+import { laterMembers, type RowSpan } from './members.js';
 import type { RawSymbol } from './types.js';
 
 /** Start row of a node, extended upwards over `#` comments that sit directly above it. */
@@ -19,14 +20,17 @@ function definitionOf(node: Node): Node | undefined {
   return node;
 }
 
-function classMethods(cls: Node, className: string): RawSymbol[] {
-  const body = cls.childForFieldName('body');
-  if (!body) return [];
+/** The methods of a class, and the rows of its other statements. */
+function classMembers(cls: Node, className: string): { methods: RawSymbol[]; others: RowSpan[] } {
   const methods: RawSymbol[] = [];
-  for (const member of body.namedChildren) {
-    if (!member) continue;
+  const others: RowSpan[] = [];
+  for (const member of cls.childForFieldName('body')?.namedChildren ?? []) {
+    if (!member || member.type === 'comment' || member.type === 'pass_statement') continue;
     const def = definitionOf(member);
-    if (def?.type !== 'function_definition') continue;
+    if (def?.type !== 'function_definition') {
+      others.push({ startRow: startRowWithComments(member), endRow: member.endPosition.row });
+      continue;
+    }
     const name = def.childForFieldName('name')?.text;
     if (!name) continue;
     methods.push({
@@ -38,7 +42,7 @@ function classMethods(cls: Node, className: string): RawSymbol[] {
       endRow: member.endPosition.row,
     });
   }
-  return methods;
+  return { methods, others };
 }
 
 /** Finds top-level functions and classes (with their direct methods), decorators included. */
@@ -55,11 +59,13 @@ export function extractPythonSymbols(root: Node): RawSymbol[] {
     if (def.type === 'function_definition') {
       symbols.push({ name, kind: 'function', startRow, endRow });
     } else if (def.type === 'class_definition') {
-      const methods = classMethods(def, name);
+      const { methods, others } = classMembers(def, name);
       // The class chunk stops where the first method starts, so methods are not embedded twice.
+      // What the class declares after that point goes into `members` chunks.
       const firstMethod = methods[0];
       const classEnd = firstMethod ? Math.max(startRow, firstMethod.startRow - 1) : endRow;
-      symbols.push({ name, kind: 'class', startRow, endRow: classEnd }, ...methods);
+      const type: RawSymbol = { name, kind: 'class', startRow, endRow: classEnd };
+      symbols.push(type, ...methods, ...laterMembers(type, methods, others));
     }
   }
   return symbols;

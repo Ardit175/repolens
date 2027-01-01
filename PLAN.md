@@ -179,6 +179,12 @@ Answer:
 - [x] Partial classes in `symbol_context`: a C# partial type is described with the code, calls, callers and tests of all its parts; `path` picks one part. M23 is complete
 
 ### M24 Whole types
-- [ ] Members after the first method: a class chunk ends where its first method starts, so fields and declarations written below it (a C++ pure virtual after an inline method, a C# property after the constructor) are in no chunk and cannot be searched or found. Decide how to keep them without embedding method code twice
-- [ ] Types nested in an interface: the Java and C# adapters do not look inside an interface, so a nested type has no chunk of its own
-- [ ] Partial methods in `symbol_context`: a method overloaded across the parts of a partial class still asks for a path
+- [x] Members after the first method: what a type declares below its first method or nested type (a C# property after the constructor, a C++ pure virtual after an inline method, a Ruby constant) is kept in chunks of kind `members`, in every language with class bodies. Search finds them, `get_symbol` and `symbol_context` show them with their type, `change_impact` and `method_implementations` find methods declared there, and a changed line in them counts as a change of the type. TypeScript decorators now belong to the method below them (`@Get('/users')` was in no chunk). Needs one `repolens index` run, which embeds only the files that have such code
+- [x] Types nested in an interface: Java and C# interfaces are searched for nested types, which get their own chunks with the interface as parent
+- [x] Partial methods in `symbol_context`: a method written in several parts of one C# partial type is described with the code, calls, callers and tests of all its places. M24 is complete
+
+### M25 Exact edges
+- [ ] Trailing comments: in `int count; // note` directly above a method, the comment is taken for the method's own, so the field line lands in the method's chunk instead of with the type. Only a comment that starts its line should count as leading (every `startRowWithComments`)
+- [ ] Deleted members: when a diff deletes a whole run of members (the only property below the constructor), `changed_symbols` counts it as a line outside symbols instead of a change of the type, so `review_summary` does not show the subtypes
+- [ ] Wrapped methods: Ruby `private def x` and methods in `class << self`, Java compact record constructors, and Python methods inside an `if` in a class are kept as members but are not symbols that can be looked up
+- [ ] Rust `impl` constants and associated types: they are in no chunk, because an `impl` block has none of its own
