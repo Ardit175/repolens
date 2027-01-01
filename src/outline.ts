@@ -1,6 +1,7 @@
 import type { Chunk, SymbolKind } from './chunker/types.js';
 import { normalisePath } from './deps.js';
 import { detectLanguage, type Language } from './language.js';
+import { isSymbol } from './members.js';
 import { compare } from './map/links.js';
 import type { VectorStore } from './store/types.js';
 
@@ -99,7 +100,7 @@ export async function getSymbolOutline(
     }
     const chunks = await store.findChunks({ path: file, limit: 10_000 });
     const symbols = chunks
-      .filter((c) => c.kind !== 'file' && (kinds === undefined || kinds.has(c.kind)))
+      .filter((c) => isSymbol(c) && (kinds === undefined || kinds.has(c.kind)))
       .sort((a, b) => a.startLine - b.startLine || a.endLine - b.endLine)
       .map(toSymbol);
     const room = MAX_OUTLINE_SYMBOLS - totalSymbols;

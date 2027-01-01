@@ -2,6 +2,7 @@ import type { Chunk, SymbolKind } from './chunker/types.js';
 import { qualify, resolveDefinition, splitName } from './symbols.js';
 import type { GraphEdge, GraphStore } from './graph/types.js';
 import { EDGE_LIMIT } from './map/links.js';
+import { ownerOfMembers } from './members.js';
 import type { VectorStore } from './store/types.js';
 
 export const TYPE_KINDS: ReadonlySet<SymbolKind> = new Set(['class', 'interface', 'type', 'enum']);
@@ -16,6 +17,8 @@ export interface NamedTypes {
   idOf(type: TypeRef): string;
   /** The chunks that make up `type`: all parts of a partial type, else just its own. */
   partsOf(type: TypeRef): Chunk[];
+  /** The `members` chunks of all those parts, by path and line. */
+  membersOf(type: TypeRef): Chunk[];
 }
 
 /** Looks a type name up, reading the stores once per name. */
@@ -36,9 +39,8 @@ function chunkAt(chunks: Chunk[], edge: GraphEdge): Chunk | undefined {
 
 export function createTypeIndex(store: VectorStore, graph: GraphStore): TypeIndex {
   const load = async (name: string): Promise<NamedTypes> => {
-    const chunks = (await store.findChunks({ name, limit: FIND_LIMIT })).filter((chunk) =>
-      TYPE_KINDS.has(chunk.kind),
-    );
+    const named = await store.findChunks({ name, limit: FIND_LIMIT });
+    const chunks = named.filter((chunk) => TYPE_KINDS.has(chunk.kind));
     // Only C# splits a type over several declarations that say so.
     const partials = chunks.some((chunk) => chunk.language === 'csharp')
       ? await graph.findEdges({ kind: 'partial', from: name, limit: EDGE_LIMIT })
@@ -49,11 +51,16 @@ export function createTypeIndex(store: VectorStore, graph: GraphStore): TypeInde
       if (chunk !== undefined) fullNames.set(identity(chunk), edge.target);
     }
     const idOf = (type: TypeRef) => fullNames.get(identity(type)) ?? identity(type);
-    return {
-      chunks,
-      idOf,
-      partsOf: (type) => chunks.filter((chunk) => idOf(chunk) === idOf(type)),
+    const partsOf = (type: TypeRef) => chunks.filter((chunk) => idOf(chunk) === idOf(type));
+    const membersOf = (type: TypeRef) => {
+      const parts = new Set(partsOf(type));
+      return named.filter((chunk) => {
+        if (chunk.kind !== 'members') return false;
+        const owner = ownerOfMembers(chunk, chunks);
+        return owner !== undefined && parts.has(owner);
+      });
     };
+    return { chunks, idOf, partsOf, membersOf };
   };
 
   const cache = new Map<string, Promise<NamedTypes>>();

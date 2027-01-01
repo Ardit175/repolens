@@ -109,3 +109,66 @@ describe('symbol context of a C# partial class', () => {
     expect(plain).not.toHaveProperty('otherParts');
   });
 });
+
+const ORDER = {
+  'Order.cs': `namespace Shop;
+public class Order
+{
+    private readonly int _id = Ids.Next();
+    public Order() { }
+    public static Order Empty => new Order();
+    public int Total() { return 1; }
+}
+`,
+  'Ids.cs': `namespace Shop;
+public class Ids
+{
+    public static int Next() { return 1; }
+}
+`,
+};
+
+describe('symbol context of a type with members after its first method', () => {
+  it('shows them with the type and counts their calls as its callees', async () => {
+    const result = await context(ORDER, 'Order');
+    expect(result.definition).toMatchObject({ kind: 'class', startLine: 2, endLine: 4 });
+    expect(result.members).toEqual([
+      {
+        path: 'Order.cs',
+        startLine: 6,
+        endLine: 6,
+        content: '    public static Order Empty => new Order();',
+      },
+    ]);
+    expect(result.overloads).toBe(1);
+    expect(result.callees.map((callee) => [callee.name, callee.line])).toEqual([
+      ['Next', 4],
+      ['Order', 6],
+    ]);
+    expect(result.callers).toEqual([]);
+    expect(formatSymbolContext(result)).toContain(
+      'Order.cs:6-6  more members of Order\n```\n    public static Order Empty',
+    );
+  });
+
+  it('shows only the members of the part a path picks', async () => {
+    const files = {
+      'A.cs': 'partial class Cart\n{\n    Cart() { }\n    int a;\n}\n',
+      'B.cs': 'partial class Cart\n{\n    void Run() { }\n    int b;\n}\n',
+    };
+    const all = await context(files, 'Cart');
+    expect(all.members!.map((part) => part.path)).toEqual(['A.cs', 'B.cs']);
+    const one = await context(files, 'Cart', 'B.cs');
+    expect(one.members!.map((part) => part.path)).toEqual(['B.cs']);
+  });
+
+  it('shows the code of a limited number of members', async () => {
+    const pairs = Array.from({ length: 12 }, (_, i) => `    void M${i}() { }\n    int f${i};\n`);
+    const result = await context({ 'a.cs': `class Big\n{\n${pairs.join('')}}\n` }, 'Big');
+    expect(result.members).toHaveLength(12);
+    expect(result.members!.filter((part) => part.content !== undefined)).toHaveLength(
+      MAX_PARTS_WITH_CODE,
+    );
+    expect(formatSymbolContext(result)).toContain('More members of Big without code: a.cs:24-24');
+  });
+});

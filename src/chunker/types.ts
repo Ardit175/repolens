@@ -1,6 +1,12 @@
 import type { Language } from '../language.js';
 
-export type SymbolKind = 'function' | 'method' | 'class' | 'interface' | 'type' | 'enum' | 'file';
+/**
+ * `file` marks a fallback chunk. `members` marks code of a type that is written after its first
+ * method or nested type, such as a C# property below the constructor: it has the name and parent of
+ * the type and is not a symbol of its own.
+ */
+export type SymbolKind =
+  'function' | 'method' | 'class' | 'interface' | 'type' | 'enum' | 'members' | 'file';
 
 export interface Chunk {
   /** POSIX-style path relative to the indexed root. */

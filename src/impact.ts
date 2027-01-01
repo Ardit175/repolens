@@ -4,6 +4,7 @@ import { getFileDependencies } from './deps.js';
 import type { GraphStore } from './graph/types.js';
 import { createSubtypeFinder, type HierarchyLink, type SubtypeFinder } from './hierarchy.js';
 import { compare, loadFileLinks, type FileLinks } from './map/links.js';
+import { isSymbol } from './members.js';
 import { declaredMethodLine } from './method-finder.js';
 import { createOverrideFinder, type FindOverrides } from './overrides.js';
 import type { VectorStore } from './store/types.js';
@@ -142,10 +143,10 @@ function unknownSymbol(
   return new UnknownSymbolError(`Symbol "${symbol}" is not defined in ${path}. ${hint}`);
 }
 
-/** The symbols of a file in source order; fallback `file` chunks are not symbols. */
-async function loadSymbols(store: VectorStore, path: string): Promise<Chunk[]> {
+/** The chunks of a file in source order. */
+async function loadChunks(store: VectorStore, path: string): Promise<Chunk[]> {
   const chunks = await store.findChunks({ path, limit: SYMBOL_CHUNK_LIMIT });
-  return chunks.filter((chunk) => chunk.kind !== 'file').sort((a, b) => a.startLine - b.startLine);
+  return chunks.sort((a, b) => a.startLine - b.startLine);
 }
 
 function toDefinition(chunk: Chunk): Definition {
@@ -164,12 +165,12 @@ function toDefinition(chunk: Chunk): Definition {
  * have no chunk in most languages, so they are read from the code of the type. The name may be
  * `area`, `Shape.area` or, for a nested type, `Outer.Shape.area`.
  */
-function declaredMethods(symbols: Chunk[], symbol: string): Definition[] {
+function declaredMethods(chunks: Chunk[], symbol: string): Definition[] {
   const { name, parent } = splitName(symbol);
-  return symbols.flatMap((type) => {
+  return chunks.flatMap((type) => {
     if (!TYPE_KINDS.has(type.kind)) return [];
     if (parent !== undefined && parent !== type.name && parent !== qualify(type)) return [];
-    const line = declaredMethodLine(type, name, symbols);
+    const line = declaredMethodLine(type, name, chunks);
     if (line === undefined) return [];
     const method = { name, parent: type.name, kind: 'method' as const };
     return [{ ...method, startLine: line, endLine: line, qualified: qualify(method) }];
@@ -296,12 +297,13 @@ export async function getChangeImpact(
 
   const requested = input.symbol?.trim();
   const symbol = requested === '' ? undefined : requested;
-  const fileSymbols = await loadSymbols(store, start);
-  let definitions = fileSymbols.map(toDefinition);
+  const chunks = await loadChunks(store, start);
+  // Only symbols are listed; `declaredMethods` also reads the `members` chunks of a type.
+  let definitions = chunks.filter(isSymbol).map(toDefinition);
   if (symbol !== undefined) {
     const all = definitions;
     definitions = all.filter((d) => d.name === symbol || d.qualified === symbol);
-    if (definitions.length === 0) definitions = declaredMethods(fileSymbols, symbol);
+    if (definitions.length === 0) definitions = declaredMethods(chunks, symbol);
     if (definitions.length === 0) throw unknownSymbol(symbol, start, all);
   }
 

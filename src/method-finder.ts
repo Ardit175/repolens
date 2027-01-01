@@ -1,5 +1,6 @@
 import type { Chunk, SymbolKind } from './chunker/types.js';
 import type { FileLinks } from './map/links.js';
+import { isSymbol, membersOfType } from './members.js';
 import type { VectorStore } from './store/types.js';
 import type { TypeIndex, TypeRef } from './type-index.js';
 
@@ -78,22 +79,44 @@ function isInside(other: Chunk, type: Chunk): boolean {
 }
 
 /**
+ * `declares` for `members` chunks. They hold property bodies, where a call can start a statement,
+ * so only a name that follows a type or a modifier declares something there.
+ */
+function declaresMember(before: string, after: string): boolean {
+  // A type or a modifier, also with the `*` or `&` of a C++ pointer or reference.
+  const typed = /([\p{L}\p{N}_$>\]?]\s+|[\p{L}\p{N}_$>\]]\s*[*&]+\s*)$/u.test(before);
+  return typed && !/\b(await|defer|else|new|throw|try)\s+$/.test(before) && declares(before, after);
+}
+
+/** The first line of the file in a `members` chunk that declares `method`. */
+function memberDeclarationLine(members: Chunk, method: string): number | undefined {
+  const offset = declarationLine(members.content, method, declaresMember);
+  return offset === undefined ? undefined : members.startLine + offset;
+}
+
+/**
  * The line of the file where `type` declares `method` without a chunk of its own, as interfaces do.
- * `chunks` are the symbols of the file. The lines of symbols inside the type are not searched: a
- * call in one of its methods or a method of a nested type is not a declaration of this type.
+ * `chunks` are the symbols and `members` chunks of the file. The lines of symbols inside the type
+ * are not searched: a call in one of its methods or a method of a nested type is not a declaration
+ * of this type.
  */
 export function declaredMethodLine(
   type: Chunk,
   method: string,
   chunks: Chunk[],
 ): number | undefined {
-  const inner = chunks.filter((chunk) => isInside(chunk, type));
+  const inner = chunks.filter((chunk) => isSymbol(chunk) && isInside(chunk, type));
   const own = type.content.split('\n').map((code, i) => {
     const line = type.startLine + i;
     return inner.some((c) => c.startLine <= line && c.endLine >= line) ? '' : code;
   });
   const offset = declarationLine(own.join('\n'), method, declaresMethod);
-  return offset === undefined ? undefined : type.startLine + offset;
+  if (offset !== undefined) return type.startLine + offset;
+  for (const members of membersOfType(type, chunks)) {
+    const line = memberDeclarationLine(members, method);
+    if (line !== undefined) return line;
+  }
+  return undefined;
 }
 
 /** Drops `(...)` and `<...>` groups from the inside out, so nested ones go too. */
@@ -128,7 +151,7 @@ export function createMethodFinder(
   getLinks: () => Promise<FileLinks>,
 ): FindMethod {
   const cache = new Map<string, Promise<Chunk[]>>();
-  const membersOf = (typeName: string): Promise<Chunk[]> => {
+  const childrenOf = (typeName: string): Promise<Chunk[]> => {
     const known = cache.get(typeName) ?? store.findChunks({ parent: typeName, limit: FIND_LIMIT });
     cache.set(typeName, known);
     return known;
@@ -146,9 +169,10 @@ export function createMethodFinder(
   };
 
   return async (type, method) => {
-    const parts = (await types(type.name)).partsOf(type);
+    const named = await types(type.name);
+    const parts = named.partsOf(type);
     const files = new Set([type.path, ...parts.map((part) => part.path)]);
-    const methods = (await membersOf(type.name)).filter(
+    const methods = (await childrenOf(type.name)).filter(
       (chunk) => chunk.name === method && METHOD_KINDS.has(chunk.kind),
     );
     let found = methods.filter((chunk) => files.has(chunk.path));
@@ -161,11 +185,20 @@ export function createMethodFinder(
         declared: false,
       }));
     }
-    return parts.flatMap(({ path, startLine, content }) => {
-      const offset = declarationLine(content, method);
-      if (offset === undefined) return [];
-      const line = startLine + offset;
-      return [{ path, startLine: line, endLine: line, declared: true }];
+    const site = (path: string, line: number) => ({
+      path,
+      startLine: line,
+      endLine: line,
+      declared: true,
     });
+    const inParts = parts.flatMap(({ path, startLine, content }) => {
+      const offset = declarationLine(content, method);
+      return offset === undefined ? [] : [site(path, startLine + offset)];
+    });
+    const inMembers = named.membersOf(type).flatMap((members) => {
+      const line = memberDeclarationLine(members, method);
+      return line === undefined ? [] : [site(members.path, line)];
+    });
+    return [...inParts, ...inMembers];
   };
 }

@@ -5,6 +5,7 @@ import {
   resolveDefinition,
   splitName,
   SymbolNotFoundError,
+  findSymbols,
 } from './symbols.js';
 import { normalisePath } from './deps.js';
 import type { GraphEdge, GraphStore } from './graph/types.js';
@@ -86,12 +87,11 @@ async function isDefinedOrCalled(
   graph: GraphStore,
   target: { name: string; parent?: string },
 ): Promise<boolean> {
-  const chunks = await store.findChunks({
+  const query = {
     name: target.name,
     ...(target.parent === undefined ? {} : { parent: target.parent }),
-    limit: 1,
-  });
-  if (chunks.some((chunk) => chunk.kind !== 'file')) return true;
+  };
+  if ((await findSymbols(store, query, 1)).length > 0) return true;
   const calls = await graph.findEdges({ kind: 'call', target: target.name, limit: 1 });
   return calls.length > 0;
 }
@@ -198,9 +198,9 @@ async function describeHops(
   for (const { callee, step } of chain) {
     let target = known.get(callee);
     if (target === undefined) {
-      const definitions = (await store.findChunks({ name: callee, limit: DEFINITION_FIND_LIMIT }))
-        .filter((chunk) => chunk.kind !== 'file')
-        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.startLine - b.startLine));
+      const definitions = (await findSymbols(store, { name: callee }, DEFINITION_FIND_LIMIT)).sort(
+        (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.startLine - b.startLine),
+      );
       const only = definitions.length === 1 ? definitions[0]! : undefined;
       target = {
         defined: definitions.length > 0,

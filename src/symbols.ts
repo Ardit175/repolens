@@ -1,6 +1,7 @@
 import type { Chunk, SymbolKind } from './chunker/types.js';
 import { compare } from './map/links.js';
-import type { VectorStore } from './store/types.js';
+import { isSymbol } from './members.js';
+import type { ChunkQuery, VectorStore } from './store/types.js';
 
 const FIND_LIMIT = 1000;
 const MAX_AMBIGUOUS_LISTED = 10;
@@ -27,6 +28,20 @@ export function splitName(name: string): { name: string; parent?: string } {
   return { name: name.slice(dot + 1), parent: name.slice(0, dot) };
 }
 
+/**
+ * The symbols among the chunks that match `query`, at most `limit`. The store cannot leave out the
+ * other chunks, so it is asked for more and the cut is made afterwards: a `members` chunk never
+ * takes the place of a symbol.
+ */
+export async function findSymbols(
+  store: VectorStore,
+  query: Omit<ChunkQuery, 'limit'>,
+  limit = FIND_LIMIT,
+): Promise<Chunk[]> {
+  const chunks = await store.findChunks({ ...query, limit: FIND_LIMIT });
+  return chunks.filter(isSymbol).slice(0, limit);
+}
+
 export async function resolveDefinition(
   store: VectorStore,
   query: { name: string; parent?: string },
@@ -34,14 +49,11 @@ export async function resolveDefinition(
   /** Only symbols of these kinds count, for callers that need a type rather than any symbol. */
   kinds?: ReadonlySet<SymbolKind>,
 ): Promise<{ chunk: Chunk; overloads: number }> {
-  const named = (
-    await store.findChunks({
-      name: query.name,
-      ...(query.parent === undefined ? {} : { parent: query.parent }),
-      ...(filePath === undefined ? {} : { path: filePath }),
-      limit: FIND_LIMIT,
-    })
-  ).filter((chunk) => chunk.kind !== 'file');
+  const named = await findSymbols(store, {
+    name: query.name,
+    ...(query.parent === undefined ? {} : { parent: query.parent }),
+    ...(filePath === undefined ? {} : { path: filePath }),
+  });
   const found = kinds === undefined ? named : named.filter((chunk) => kinds.has(chunk.kind));
   const requested = query.parent === undefined ? query.name : `${query.parent}.${query.name}`;
   if (found.length === 0 && named.length > 0) {

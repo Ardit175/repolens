@@ -29,6 +29,8 @@ export interface RankedHit {
 export const MAX_NAME_TOKENS = 5;
 /** Most chunks fetched per identifier, since one name can occur in many files. */
 export const NAME_MATCH_LIMIT = 20;
+/** Fetched per identifier before `members` chunks are dropped. */
+const NAME_FETCH_LIMIT = 1000;
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
 
@@ -55,7 +57,9 @@ export function extractIdentifiers(query: string): string[] {
 
 /**
  * Finds chunks named by `identifier`; `Class.method` must also match the parent. The filter is
- * applied by the store, so the per-name limit never cuts off a match inside the filter.
+ * applied by the store, so the per-name limit never cuts off a match inside the filter. `members`
+ * chunks share the name of their type but are no symbol: they are left out before the cut, so they
+ * neither use up the limit nor push other results down.
  */
 async function findByName(
   store: VectorStore,
@@ -65,13 +69,14 @@ async function findByName(
   const dot = identifier.lastIndexOf('.');
   const parent = dot === -1 ? undefined : identifier.slice(0, dot);
   const name = dot === -1 ? identifier : identifier.slice(dot + 1);
-  return store.findChunks({
+  const named = await store.findChunks({
     name,
     ...(parent === undefined ? {} : { parent }),
     ...(filter?.pathPrefix === undefined ? {} : { pathPrefix: filter.pathPrefix }),
     ...(filter?.language === undefined ? {} : { language: filter.language }),
-    limit: NAME_MATCH_LIMIT,
+    limit: NAME_FETCH_LIMIT,
   });
+  return named.filter((chunk) => chunk.kind !== 'members').slice(0, NAME_MATCH_LIMIT);
 }
 
 /**
