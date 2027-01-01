@@ -117,8 +117,13 @@ function connectedGroups(pairs: Map<string, { a: string; b: string; score: numbe
   const parent = new Map<string, string>();
   const root = (id: string): string => {
     let current = id;
-    while ((parent.get(current) ?? current) !== current) {
-      current = parent.get(current) ?? current;
+    let next = parent.get(current);
+    while (next !== undefined && next !== current) {
+      // Each step points a chunk past its parent, so a long chain of pairs is walked only once.
+      const above = parent.get(next) ?? next;
+      parent.set(current, above);
+      current = above;
+      next = parent.get(current);
     }
     return current;
   };

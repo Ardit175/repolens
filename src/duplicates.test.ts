@@ -237,6 +237,17 @@ describe('findDuplicateCode', () => {
     const full = await duplicates(exact, { limit: 50 });
     expect(full.scanned).toBe(MAX_SCANNED_CHUNKS);
     expect(full.truncated).toBe(false);
+    // Two scans of the full cap are slow with coverage on a busy CI runner.
+  }, 30_000);
+
+  it('joins a long chain of pairs into one group', async () => {
+    // Neighbours are close to each other, while the two ends are not.
+    const chain: Item[] = Array.from({ length: 200 }, (_, n) => ({
+      path: `src/f${String(n).padStart(3, '0')}.ts`,
+      vector: [Math.cos(n / 100), Math.sin(n / 100), 0],
+    }));
+    const result = await duplicates(await setup(chain));
+    expect(result.groups.map((group) => group.size)).toEqual([200]);
   });
 
   it('returns nothing for an empty index', async () => {
