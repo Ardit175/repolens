@@ -389,3 +389,28 @@ describe('nested types in interfaces', () => {
     ]);
   });
 });
+
+describe('TypeScript method decorators', () => {
+  const method = async (...member: string[]) => {
+    const source = ['class Users {', '  id = 1;', ...member, '}'];
+    const lines = member.map((_, i) => i + 3);
+    return chunks('typescript', source, [2, ...lines]);
+  };
+
+  it.each([
+    ['one decorator', ["  @Get('/a')", '  find() {}']],
+    ['several decorators', ['  @Auth()', '', "  @Get('/a')", '  find() {}']],
+    ['a comment between', ["  @Get('/a')", '  // Finds one.', '  find() {}']],
+    ['a comment above', ['  // Finds one.', "  @Get('/a')", '  find() {}']],
+    [
+      'comments between and above',
+      ['  /** Doc. */', '  @Auth()', '  // why', '  @Log()', '  f() {}'],
+    ],
+    ['the same line', ["  @Get('/a') find() {}"]],
+  ])('are part of the method chunk with %s', async (_title, member) => {
+    const found = await method(...member);
+    expect(found).toHaveLength(2);
+    expect(found[0]).toBe('class:Users@1-2');
+    expect(found[1]).toMatch(new RegExp(`@3-${member.length + 2}$`));
+  });
+});

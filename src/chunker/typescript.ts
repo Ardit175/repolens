@@ -29,6 +29,20 @@ function nameOf(node: Node): string | undefined {
   return node.childForFieldName('name')?.text;
 }
 
+/**
+ * Start row of a method, with its comments and decorators. In TypeScript a decorator is a sibling
+ * before the method, not a part of it.
+ */
+function methodStartRow(method: Node): number {
+  let first = method;
+  let prev = method.previousNamedSibling;
+  while (prev && (prev.type === 'decorator' || prev.type === 'comment')) {
+    if (prev.type === 'decorator') first = prev;
+    prev = prev.previousNamedSibling;
+  }
+  return startRowWithComments(first);
+}
+
 /** The methods of a class, and the rows of its other members. */
 function classMembers(cls: Node, className: string): { methods: RawSymbol[]; others: RowSpan[] } {
   const methods: RawSymbol[] = [];
@@ -46,7 +60,7 @@ function classMembers(cls: Node, className: string): { methods: RawSymbol[]; oth
       name,
       kind: 'method',
       parent: className,
-      startRow: startRowWithComments(member),
+      startRow: methodStartRow(member),
       endRow,
     });
   }
