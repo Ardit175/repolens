@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.32.0](https://github.com/Ardit175/repolens/compare/repolens-v0.31.0...repolens-v0.32.0) (2027-01-01)
+
+
+### Features
+
+* describe a method that is spread over a C# partial type ([2ba25d9](https://github.com/Ardit175/repolens/commit/2ba25d9a32b4ebb045e1df889043ecb8c3505301))
+* index late members and interface types in the other languages ([ddcc4bc](https://github.com/Ardit175/repolens/commit/ddcc4bc50f65498940ebf82109f4f50fd638514d))
+* index the members a type declares after its first method ([0c3c547](https://github.com/Ardit175/repolens/commit/0c3c547ff81d5695658aac89a0114b2e748587b7))
+* index whole types, including members below the first method ([dc2554a](https://github.com/Ardit175/repolens/commit/dc2554a5714deb2cd48d2495a910f63786118130))
+
+
+### Bug Fixes
+
+* keep TypeScript decorators with the method below them ([97db181](https://github.com/Ardit175/repolens/commit/97db181165702d8dcb48e44360e9a039723f160a))
+
 ## [0.31.0](https://github.com/Ardit175/repolens/compare/repolens-v0.30.0...repolens-v0.31.0) (2026-12-31)
 
 
