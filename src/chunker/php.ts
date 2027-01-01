@@ -1,4 +1,5 @@
 import type { Node } from 'web-tree-sitter';
+import { laterMembers, type RowSpan } from './members.js';
 import type { RawSymbol } from './types.js';
 
 const TYPES = new Set([
@@ -19,7 +20,7 @@ function startRowWithComments(node: Node): number {
   return row;
 }
 
-/** Symbols of one class-like declaration: the type itself and its methods. */
+/** Symbols of one class-like declaration: the type itself, its methods and its later members. */
 function typeSymbols(decl: Node): RawSymbol[] {
   const name = decl.childForFieldName('name')?.text;
   if (!name) return [];
@@ -27,8 +28,13 @@ function typeSymbols(decl: Node): RawSymbol[] {
   const kind = decl.type === 'interface_declaration' ? 'interface' : 'class';
 
   const methods: RawSymbol[] = [];
+  const others: RowSpan[] = [];
   for (const member of decl.childForFieldName('body')?.namedChildren ?? []) {
-    if (member?.type !== 'method_declaration') continue;
+    if (!member || member.type === 'comment') continue;
+    if (member.type !== 'method_declaration') {
+      others.push({ startRow: startRowWithComments(member), endRow: member.endPosition.row });
+      continue;
+    }
     const methodName = member.childForFieldName('name')?.text;
     if (!methodName) continue;
     methods.push({
@@ -40,9 +46,11 @@ function typeSymbols(decl: Node): RawSymbol[] {
     });
   }
   // The type chunk stops where its first method starts, so methods are not embedded twice.
+  // What the type declares after that point goes into `members` chunks.
   const first = methods[0];
   const endRow = first ? Math.max(startRow, first.startRow - 1) : decl.endPosition.row;
-  return [{ name, kind, startRow, endRow }, ...methods];
+  const type: RawSymbol = { name, kind, startRow, endRow };
+  return [type, ...methods, ...laterMembers(type, methods, others)];
 }
 
 /** Symbols of a list of top-level statements. */

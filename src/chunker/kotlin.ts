@@ -1,4 +1,5 @@
 import type { Node } from 'web-tree-sitter';
+import { laterMembers, type RowSpan } from './members.js';
 import type { RawSymbol, SymbolKind } from './types.js';
 
 const COMMENTS = ['line_comment', 'multiline_comment'];
@@ -72,6 +73,7 @@ function typeSymbols(decl: Node, comments: Map<number, number>): RawSymbol[] {
   if (!name) return [];
   const startRow = startRowWithComments(decl, comments);
   const members: RawSymbol[] = [];
+  const others: RowSpan[] = [];
   for (const member of typeBody(decl)?.namedChildren ?? []) {
     if (!member) continue;
     if (member.type === 'function_declaration') {
@@ -79,12 +81,17 @@ function typeSymbols(decl: Node, comments: Map<number, number>): RawSymbol[] {
       if (fn) members.push(fn);
     } else if (TYPES.has(member.type)) {
       members.push(...typeSymbols(member, comments));
+    } else if (!COMMENTS.includes(member.type)) {
+      const startRow = startRowWithComments(member, comments);
+      others.push({ startRow, endRow: member.endPosition.row });
     }
   }
-  // The type chunk stops where its first function or nested type starts, so nothing is embedded twice.
+  // The type chunk stops where its first function or nested type starts, so nothing is embedded
+  // twice. What the type declares after that point goes into `members` chunks.
   const first = members[0];
   const endRow = first ? Math.max(startRow, first.startRow - 1) : decl.endPosition.row;
-  return [{ name, kind: typeKind(decl), startRow, endRow }, ...members];
+  const type: RawSymbol = { name, kind: typeKind(decl), startRow, endRow };
+  return [type, ...members, ...laterMembers(type, members, others)];
 }
 
 /**

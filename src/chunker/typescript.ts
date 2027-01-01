@@ -1,4 +1,5 @@
 import type { Node } from 'web-tree-sitter';
+import { laterMembers, type RowSpan } from './members.js';
 import type { RawSymbol, SymbolKind } from './types.js';
 
 const DECLARATIONS: Record<string, SymbolKind> = {
@@ -28,14 +29,17 @@ function nameOf(node: Node): string | undefined {
   return node.childForFieldName('name')?.text;
 }
 
-function classMethods(cls: Node, className: string): RawSymbol[] {
-  const body = cls.childForFieldName('body');
-  if (!body) return [];
+/** The methods of a class, and the rows of its other members. */
+function classMembers(cls: Node, className: string): { methods: RawSymbol[]; others: RowSpan[] } {
   const methods: RawSymbol[] = [];
-  for (const member of body.namedChildren) {
-    if (!member) continue;
-    if (member.type !== 'method_definition' && member.type !== 'abstract_method_signature')
+  const others: RowSpan[] = [];
+  for (const member of cls.childForFieldName('body')?.namedChildren ?? []) {
+    if (!member || member.type === 'comment' || member.type === 'decorator') continue;
+    const endRow = member.endPosition.row;
+    if (member.type !== 'method_definition' && member.type !== 'abstract_method_signature') {
+      others.push({ startRow: startRowWithComments(member), endRow });
       continue;
+    }
     const name = nameOf(member);
     if (!name) continue;
     methods.push({
@@ -43,10 +47,10 @@ function classMethods(cls: Node, className: string): RawSymbol[] {
       kind: 'method',
       parent: className,
       startRow: startRowWithComments(member),
-      endRow: member.endPosition.row,
+      endRow,
     });
   }
-  return methods;
+  return { methods, others };
 }
 
 function symbolsOfDeclaration(decl: Node, outer: Node): RawSymbol[] {
@@ -57,11 +61,13 @@ function symbolsOfDeclaration(decl: Node, outer: Node): RawSymbol[] {
     const name = nameOf(decl);
     if (!name) return [];
     if (kind !== 'class') return [{ name, kind, startRow, endRow }];
-    const methods = classMethods(decl, name);
+    const { methods, others } = classMembers(decl, name);
     // The class chunk stops where the first method starts, so methods are not embedded twice.
+    // What the class declares after that point goes into `members` chunks.
     const firstMethod = methods[0];
     const classEnd = firstMethod ? Math.max(startRow, firstMethod.startRow - 1) : endRow;
-    return [{ name, kind, startRow, endRow: classEnd }, ...methods];
+    const type = { name, kind, startRow, endRow: classEnd };
+    return [type, ...methods, ...laterMembers(type, methods, others)];
   }
   if (decl.type === 'lexical_declaration' || decl.type === 'variable_declaration') {
     const out: RawSymbol[] = [];
