@@ -157,6 +157,35 @@ async function findPartialType(
   return { chunks: parts, overloads: named.length - parts.length, listedParts: [] };
 }
 
+/** The part of a type that a method is written in: the last one above it in its file. */
+function partAround(parts: Chunk[], method: Chunk): Chunk | undefined {
+  return parts
+    .filter((part) => part.path === method.path && part.startLine <= method.startLine)
+    .sort((a, b) => b.startLine - a.startLine)[0];
+}
+
+/**
+ * Every place of a method that is written in several files of one partial type, such as a C#
+ * partial method or overloads split over the parts. Nothing when the name means anything else too.
+ */
+async function findPartialMethod(
+  store: VectorStore,
+  types: TypeIndex,
+  query: { name: string; parent?: string },
+): Promise<Subject | undefined> {
+  const methods = await findSymbols(store, query);
+  if (new Set(methods.map((method) => method.path)).size < 2) return undefined;
+  const owners = new Set<string>();
+  for (const method of methods) {
+    if (method.kind !== 'method' || method.parent === undefined) return undefined;
+    const { chunks, idOf } = await types(method.parent);
+    const part = partAround(chunks, method);
+    if (part === undefined) return undefined;
+    owners.add(idOf(part));
+  }
+  return owners.size === 1 ? { chunks: methods, overloads: 0, listedParts: [] } : undefined;
+}
+
 /**
  * Ties the name to one symbol. Without a path, a partial type is described with all its parts, and
  * a method of one with all its places.
@@ -170,7 +199,9 @@ async function resolveSubject(
   const query = splitName(name);
   const types = createTypeIndex(store, graph);
   if (filePath === undefined) {
-    const partial = await findPartialType(store, types, query);
+    const partial =
+      (await findPartialType(store, types, query)) ??
+      (await findPartialMethod(store, types, query));
     if (partial !== undefined) return partial;
   }
   const { chunk, overloads } = await resolveDefinition(store, query, filePath);

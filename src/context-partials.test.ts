@@ -172,3 +172,73 @@ describe('symbol context of a type with members after its first method', () => {
     expect(formatSymbolContext(result)).toContain('More members of Big without code: a.cs:24-24');
   });
 });
+
+const CHANGED = {
+  'Cart.cs': `namespace Shop;
+public partial class Cart
+{
+    public void Add() { OnChanged(1); }
+    partial void OnChanged(int count);
+}
+`,
+  'Cart.Generated.cs': `namespace Shop;
+public partial class Cart
+{
+    partial void OnChanged(int count) { Log.Write(count); }
+    public void Add(int count) { }
+}
+`,
+  'Screen.cs': `namespace Shop;
+public class Screen
+{
+    public void Show(Cart cart) { cart.OnChanged(2); }
+}
+`,
+  'CartTests.cs': `namespace Shop;
+public class CartTests
+{
+    public void Changes(Cart cart) { cart.OnChanged(3); }
+}
+`,
+};
+
+describe('symbol context of a method written in several parts', () => {
+  it('describes all its places as one symbol', async () => {
+    const result = await context(CHANGED, 'OnChanged');
+    expect(result.definition).toMatchObject({ path: 'Cart.Generated.cs', startLine: 4 });
+    expect(result.otherParts).toMatchObject([{ path: 'Cart.cs', startLine: 5 }]);
+    expect(result.overloads).toBe(0);
+    expect(result.callees).toMatchObject([{ name: 'Write', path: 'Cart.Generated.cs' }]);
+    expect(result.callers.map((caller) => caller.path)).toEqual(['Cart.cs', 'Screen.cs']);
+    expect(result.tests.map((test) => test.path)).toEqual(['CartTests.cs']);
+    const text = formatSymbolContext(result);
+    expect(text).toContain('Cart.cs:5-5  also in this partial type');
+    expect(text).not.toContain('another part of this partial type');
+  });
+
+  it('does the same for overloads and a qualified name', async () => {
+    const result = await context(CHANGED, 'Cart.Add');
+    expect(result.definition.path).toBe('Cart.Generated.cs');
+    expect(result.otherParts).toMatchObject([{ path: 'Cart.cs', startLine: 4 }]);
+  });
+
+  it('keeps to one place when a path is given', async () => {
+    const result = await context(CHANGED, 'OnChanged', 'Cart.cs');
+    expect(result.definition.path).toBe('Cart.cs');
+    expect(result).not.toHaveProperty('otherParts');
+  });
+
+  it('still asks for a path when another symbol has the name', async () => {
+    const other = { ...CHANGED, 'Ui.cs': 'class Ui\n{\n    void OnChanged() { }\n}\n' };
+    await expect(context(other, 'OnChanged')).rejects.toThrow(AmbiguousSymbolError);
+  });
+
+  it('keeps same-named methods of unrelated classes apart', async () => {
+    const files = {
+      'Shop.cs': 'namespace Shop;\npartial class Cart\n{\n    void Pay() { }\n}\n',
+      'Billing.cs': 'namespace Billing;\npartial class Cart\n{\n    void Pay() { }\n}\n',
+    };
+    await expect(context(files, 'Pay')).rejects.toThrow(AmbiguousSymbolError);
+    await expect(context(files, 'Cart.Pay')).rejects.toThrow(AmbiguousSymbolError);
+  });
+});
