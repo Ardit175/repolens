@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.32.1](https://github.com/Ardit175/repolens/compare/repolens-v0.32.0...repolens-v0.32.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* group long chains of duplicate code without walking them repeatedly ([e5e8c88](https://github.com/Ardit175/repolens/commit/e5e8c88cdde98e0cd1be4e99e53e9994c47f78a3))
+* group long chains of duplicate code without walking them repeatedly ([4ea9ca0](https://github.com/Ardit175/repolens/commit/4ea9ca00016b65924f570550b8fa48acb38afa36))
+
 ## [0.32.0](https://github.com/Ardit175/repolens/compare/repolens-v0.31.0...repolens-v0.32.0) (2027-01-01)
 
 
